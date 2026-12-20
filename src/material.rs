@@ -50,6 +50,9 @@ pub struct Material {
     pub user_color: bool,
     pub user_size: bool,
     pub user_bump: bool,
+    /// albedo is brightened by this factor so that baked vertex colour (dirt below 1,
+    /// worn edges at 1) averages out to the intended colour
+    pub lift: f64,
 }
 
 pub fn srgb_to_lin(c: f64) -> f64 {
@@ -147,6 +150,7 @@ impl Material {
             user_color: false,
             user_size: false,
             user_bump: false,
+            lift: 1.0,
         };
         match name {
             "plain" | "paint" => {}
@@ -558,6 +562,20 @@ fn wrap_i(i: i64, p: i64) -> i64 {
 }
 
 pub fn generate(m: &Material, size: usize) -> TexSet {
+    let mut t = generate_raw(m, size);
+    if (m.lift - 1.0).abs() > 1e-6 {
+        let mut lut = [0u8; 256];
+        for (i, v) in lut.iter_mut().enumerate() {
+            *v = (lin_to_srgb(srgb_to_lin(i as f64 / 255.0) * m.lift) * 255.0).round() as u8;
+        }
+        for p in t.albedo.iter_mut() {
+            *p = [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]];
+        }
+    }
+    t
+}
+
+fn generate_raw(m: &Material, size: usize) -> TexSet {
     if let Some(p) = m.photo.as_deref().and_then(crate::photo::find) {
         return photo_texset(m, &p, size);
     }

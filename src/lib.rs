@@ -22,6 +22,7 @@ pub mod photo;
 pub mod prim;
 pub mod render;
 pub mod sweep;
+pub mod text;
 
 pub struct BuildResult {
     pub glb: Option<Vec<u8>>,
@@ -83,7 +84,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
             }
         }
     };
-    bake::bake(&mut scene.nodes, &scene.materials, scene.dirt);
+    bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
     let mut cache = glb::TexCache::default();
     let mut report = String::new();
     let mut glb_bytes = None;

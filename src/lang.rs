@@ -465,6 +465,8 @@ pub struct Scene {
     pub quality: u8,
     /// strength of baked dirt in creases and near the floor, 0 = off
     pub dirt: f64,
+    /// write TANGENT attributes (viewers compute them when absent; Godot always does)
+    pub tangents: bool,
     pub warnings: Vec<String>,
 }
 
@@ -475,6 +477,7 @@ struct Ctx {
     quality: u8,
     name: String,
     dirt: f64,
+    tangents: bool,
     warnings: Vec<String>,
 }
 
@@ -487,7 +490,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("torus(r, thick, seg: auto, seg2: auto)", "ring in the XZ plane; thick = tube radius"),
     ("capsule(r, h, seg: auto)", "pill along Y, h = total height"),
     ("plane(w, d)", "flat quad facing up"),
-    ("cushion(w, h, d, soft: 0.35, seg: 32)", "padded pillow filling a w x h x d box: seat pads, head and lumbar pillows, mattresses (soft 0.1 boxy .. 1 round)"),
+    ("cushion(w, h, d, soft: 0.35, seg: 24)", "padded pillow filling a w x h x d box: seat pads, head and lumbar pillows, mattresses (soft 0.1 boxy .. 1 round)"),
     ("wedge(w, h, d)", "ramp: right-triangle prism, slope faces +Z"),
     ("prism(sides, r, h)", "flat-sided column along Y (hexagon etc.)"),
     ("extrude(points, depth, round: 0, seg: 4, smooth: 30)", "2D profile [[x,y],...] in the XY plane pushed along Z, centered; round = soft edge radius (cushions, backrests)"),
@@ -502,6 +505,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("spline(points, seg: 8, closed: 0)", "smooth curve through points (2D or 3D) for paths and profiles"),
     ("bezier(p0, p1, p2, p3, seg: 16)", "cubic curve from p0 to p3 with two control points"),
     ("arc(r, from: 0, to: 90, seg: 12)", "2D points on a circular arc (degrees)"),
+    ("text(\"Hello\", size: 0.1, depth: 0.01, align: center, spacing: 0, line: 1)", "letters and signs ($ € № ©, Latin with o' g', Cyrillic) centred on the origin facing +Z; size = capital height in m; depth 0 = flat decal; \\n for a new line"),
+    ("stitches(path, every: 7mm, length: 4mm, thick: 1.2mm, closed: 0)", "a row of short thread stitches along a path (2D paths lie in the XY plane): seams on seats, leather, bags"),
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
     ("sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)", "math helpers; pi is defined"),
@@ -954,11 +959,107 @@ impl Ctx {
                 let mid = (p0 + p1) * 0.5;
                 mesh(base.transformed(&rot.then(M4::translate(mid))))
             }
+            "text" | "label" => {
+                a.check_named(&["text", "size", "depth", "align", "spacing", "line"])?;
+                let t = match a.get(0, "text") {
+                    Some(Value::Str(s)) => s,
+                    Some(Value::Num(n)) => format!("{n}"),
+                    _ => return err(at, "text: first argument is the text in quotes, e.g. text(\"SALE\", size: 0.1)"),
+                };
+                let align = match a.get(3, "align") {
+                    None => 0,
+                    Some(Value::Sym(s)) | Some(Value::Str(s)) => match s.as_str() {
+                        "left" => -1,
+                        "right" => 1,
+                        "center" | "centre" | "middle" => 0,
+                        _ => return err(at, "text: align is left, center or right"),
+                    },
+                    _ => return err(at, "text: align is left, center or right"),
+                };
+                let o = crate::text::TextOpts {
+                    size: a.num_or(1, "size", 0.1)?.max(0.001),
+                    depth: a.num_or(2, "depth", 0.01)?.max(0.0),
+                    align,
+                    spacing: a.num_or(4, "spacing", 0.0)?,
+                    line: a.num_or(5, "line", 1.0)?.max(0.3),
+                };
+                let t = t.replace("\\n", "\n");
+                crate::text::text(&t, &o).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+            }
+            "stitches" | "stitch" => {
+                a.check_named(&["path", "every", "length", "thick", "closed"])?;
+                let path = a.get(0, "path").ok_or(Error { line: at.0, col: at.1, msg: "stitches: missing path, e.g. stitches(rect(0.4, 0.4, round: 0.05), closed: 1)".into() })?;
+                let mut pts = points3(&path, at, "stitches path")?;
+                let every = a.num_or(1, "every", 0.007)?.max(0.001);
+                let len = a.num_or(2, "length", 0.004)?.max(0.0005).min(every);
+                let thick = a.num_or(3, "thick", 0.0012)?.max(0.0002);
+                let closed = a.num_or(4, "closed", 0.0)? > 0.0;
+                if pts.len() < 2 {
+                    return err(at, "stitches: the path needs at least 2 points");
+                }
+                if closed {
+                    pts.push(pts[0]);
+                }
+                // plane normal of the path (Newell), used as the stitches' "up"
+                let mut pn = V3::ZERO;
+                for i in 0..pts.len() {
+                    let (c, d) = (pts[i], pts[(i + 1) % pts.len()]);
+                    pn = pn + v3((c.y - d.y) * (c.z + d.z), (c.z - d.z) * (c.x + d.x), (c.x - d.x) * (c.y + d.y));
+                }
+                let pn = if pn.len() < 1e-9 { v3(0., 1., 0.) } else { pn.norm() };
+                // each stitch is a low ridge (4 triangles): light enough for hundreds of them
+                let base = {
+                    let (hl, hw, h) = (len / 2.0, thick / 2.0, thick * 0.35);
+                    let mut b = Mesh::new();
+                    let (l0, l1) = (v3(-hl, 0.0, -hw), v3(hl, 0.0, -hw));
+                    let (r0, r1) = (v3(-hl, 0.0, hw), v3(hl, 0.0, hw));
+                    let (c0, c1) = (v3(-hl * 0.8, h, 0.0), v3(hl * 0.8, h, 0.0));
+                    let nl = v3(0.0, hw, -h).norm();
+                    let nr = v3(0.0, hw, h).norm();
+                    let vv = |p: V3, n: V3| {
+                        let mut v = crate::mesh::Vertex::new(p, n);
+                        v.uv = [p.x * 50.0, p.z * 50.0];
+                        v
+                    };
+                    b.quad(vv(l0, nl), vv(c0, nl), vv(c1, nl), vv(l1, nl));
+                    b.quad(vv(r1, nr), vv(c1, nr), vv(c0, nr), vv(r0, nr));
+                    b
+                };
+                let mut outm = Mesh::new();
+                let mut carry = every * 0.5;
+                for w in pts.windows(2) {
+                    let (p0, p1) = (w[0], w[1]);
+                    let seg = (p1 - p0).len();
+                    if seg < 1e-9 {
+                        continue;
+                    }
+                    let t = (p1 - p0) * (1.0 / seg);
+                    let mut up = pn - t * t.dot(pn);
+                    if up.len() < 1e-6 {
+                        up = if t.y.abs() < 0.9 { v3(0., 1., 0.) } else { v3(1., 0., 0.) };
+                        up = up - t * t.dot(up);
+                    }
+                    let up = up.norm();
+                    let side = t.cross(up);
+                    let mut d = carry;
+                    while d <= seg {
+                        let c = p0 + t * d;
+                        let rot = M4 { m: [[t.x, up.x, side.x, c.x], [t.y, up.y, side.y, c.y], [t.z, up.z, side.z, c.z]] };
+                        outm.merge(&base.transformed(&rot));
+                        d += every;
+                    }
+                    carry = d - seg;
+                }
+                if outm.tris.len() > 600_000 {
+                    return err(at, "stitches: too many stitches; use a larger `every`");
+                }
+                mesh(outm)
+            }
             "cushion" | "pillow" => {
                 a.check_named(&["w", "h", "d", "soft", "seg"])?;
                 let (w, h, d) = (a.positive(0, "w")?, a.positive(1, "h")?, a.positive(2, "d")?);
                 let soft = a.num_or(3, "soft", 0.35)?;
-                let seg = a.num_or(4, "seg", 32.0)?.round().clamp(8.0, 96.0) as usize;
+                let seg = a.num_or(4, "seg", 24.0)?.round().clamp(8.0, 96.0) as usize;
                 mesh(prim::cushion(w, h, d, soft, seg))
             }
             "sweep" => {
@@ -1346,7 +1447,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, warnings: Vec::new() };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, warnings: Vec::new() };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -1380,6 +1481,8 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                     }
                     ("name", Value::Str(s)) | ("name", Value::Sym(s)) => cx.name = s,
                     ("dirt", Value::Num(n)) => cx.dirt = n.clamp(0.0, 1.0),
+                    ("tangents", Value::Num(n)) => cx.tangents = n > 0.0,
+                    ("tangents", Value::Sym(s)) | ("tangents", Value::Str(s)) => cx.tangents = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("quality", Value::Sym(s)) | ("quality", Value::Str(s)) => match s.as_str() {
                         "low" => {
                             cx.texsize = 256;
@@ -1398,7 +1501,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         }
                         _ => return err(pos, "quality must be low, medium, high or lossless"),
                     },
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt)")),
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents)")),
                 }
             }
             Stmt::Export(items) => {
@@ -1429,5 +1532,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, warnings: cx.warnings })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, warnings: cx.warnings })
 }

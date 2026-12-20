@@ -166,6 +166,13 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             let (mut plo, mut phi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
             let mut tan_acc: Vec<(V3, V3)> = Vec::new();
             for t in &tris {
+                // drop slivers that collapse once positions are stored as 32-bit floats
+                let f = |v: &Vertex| v3(v.p.x as f32 as f64, v.p.y as f32 as f64, v.p.z as f32 as f64);
+                let (fa, fb, fc) = (f(&t.v[0]), f(&t.v[1]), f(&t.v[2]));
+                let longest = (fb - fa).len().max((fc - fa).len()).max((fc - fb).len());
+                if (fb - fa).cross(fc - fa).len() < 1e-11 + 1e-5 * longest * longest {
+                    continue;
+                }
                 // per-triangle tangent (dP/du) and image-up bitangent (-dP/dv)
                 let tuv: Vec<[f64; 2]> = (0..3).map(|k| t.tex_uv(k, tile)).collect();
                 let e1 = t.v[1].p - t.v[0].p;
@@ -248,6 +255,8 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             }
             if m.has_texture() {
                 attrs["TEXCOORD_0"] = json!(au);
+            }
+            if m.has_texture() && scene.tangents {
                 let mut tans: Vec<f32> = Vec::with_capacity(nv * 4);
                 for (k, (tt, bb)) in tan_acc.iter().enumerate() {
                     let n = v3(nor[k * 3] as f64, nor[k * 3 + 1] as f64, nor[k * 3 + 2] as f64);
@@ -484,5 +493,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, warnings: vec![] })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, warnings: vec![] })
 }

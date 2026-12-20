@@ -21,7 +21,28 @@ folder of the repository (`python tools/fetch_textures.py` downloads it); Meshor
 Every model also gets baked dirt: creases, joints and the area near the floor darken a little,
 the way real objects do. It is stored as vertex colour (glTF `COLOR_0`), so Godot, three.js and
 Blender show it. `set dirt = 0` turns it off, `set dirt = 1` doubles it (default 0.6).
-`.wrinkle(depth, size)` adds soft folds and dents to cushions and cloth.
+`.wrinkle(depth, size)` adds soft folds and dents to cushions and cloth. Textured parts also get
+lighter, rubbed edges where the shape curves tightly (rounded corners of leather, wood, paint).
+`stitches(path)` lays a row of thread stitches along a seam; give it the same path as a piping
+or an outline drawn just above the surface.
+
+In the npm package (WebAssembly) the library loads from the same folders through Node;
+`npx meshora textures download` fetches it to `~/.meshora/textures`, and so does
+`meshora textures download` from the Python package.
+
+## Text
+
+`text("SALE $99", size: 0.1, depth: 0.01)` builds letters from a built-in bold font (Inter,
+SIL Open Font License): Latin with Uzbek o' g' and accented letters, Cyrillic with Ўў Ққ Ғғ Ҳҳ,
+digits and signs such as $ € £ ₽ № ° © ®. `size` is the height of capital letters, the text is
+centred on the origin facing +Z, `\n` starts a new line, `align: left|center|right`.
+`depth: 0` gives a flat decal: lay it 1 mm in front of a surface for printed labels.
+
+## File size
+
+Models keep positions, normals, texture coordinates and dirt colours; tangents are left out
+because Godot, three.js and Blender compute them (`set tangents = on` writes them, about 25%
+bigger). `set quality = low` uses 256 px textures.
 
 Textured materials export three tileable maps per material (base color, occlusion-roughness-
 metallic, normal map; JPEG by default, identical maps stored once) following glTF PBR, so Godot imports them as a StandardMaterial3D with

@@ -31,13 +31,18 @@ and error messages that point to the line and suggest the fix (`unknown method '
   capsule, plane, wedge, prism, `extrude` of any 2D profile (with soft rounded edges), `lathe`
   (revolve), `sweep` (a profile along a 3D path, with twist and taper), `loft` (smooth skin through
   stacked sections) and `.subdivide()` smoothing. Paths from `spline`, `bezier` and `arc`.
+  Soft goods: `cushion` pillows, `.bend`, `.taper`, `.wrinkle`; bars between points with `beam`/`rod`.
+- **Text and details:** `text("SALE $99")` builds solid letters or flat decals from a built-in font
+  (Latin with Uzbek o' g', Cyrillic, $ € № ©); `stitches(path)` lays thread along seams.
 - **Placement:** move, rotate, scale, mirror, flip, linear `array`, `radial` copies, ground, center.
 - **Booleans:** `a - b` cut, `a & b` intersect, `union(a, b)`, built on a BSP solid modeler.
 - **Materials (the strong part):** 14 presets: wood (rings, pores, planks), leather, fabric weave,
   brushed metal, chrome, concrete, marble, brick, tiles, plastic, rubber, glass, neon.
   Each textured preset generates **tileable base color, ORM (occlusion / roughness / metallic) and
-  normal maps** at real-world scale, with automatic box-projected UVs and tangents. Godot imports
-  them as ready StandardMaterial3D, nothing to set up.
+  normal maps** at real-world scale, with automatic box-projected UVs. With the CC0 photo library
+  in `textures/` they use real scans instead, tinted to your colour. Every model also gets baked
+  dirt in creases and lightly rubbed edges (vertex colour). Godot imports all of it as ready
+  StandardMaterial3D, nothing to set up.
 - **Preview renderer:** software PBR renderer with soft shadows, studio lighting and mipmapped
   textures (iso / front / side / back / top views or a 4-view grid).
 - **For agents:** `meshora mcp` is an MCP server with just two tools: `meshora` (script in, report and
@@ -45,8 +50,8 @@ and error messages that point to the line and suggest the fix (`unknown method '
   tool description, so an agent can model after one call. Headless use: `meshora build - --json`
   reads the script from stdin and prints one JSON line. `llms.txt` holds the full reference.
 - **Light output:** JPEG textures, identical maps stored once, automatic circle and rounding
-  resolution, booleans that only touch faces near the cut. Output passes the Khronos glTF validator
-  with 0 errors and 0 warnings.
+  resolution, booleans that only touch faces near the cut, no stored tangents (viewers compute them;
+  `set tangents = on` adds them). Output passes the Khronos glTF validator with 0 errors.
 
 | Example | Size | Triangles | Build |
 |---|---|---|---|
@@ -138,7 +143,8 @@ Free for any use, including commercial: dual-licensed under either of
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 Models you create with Meshora are entirely yours.
 
-The photo textures in `textures/` are CC0 scans from [ambientCG](https://ambientcg.com)
+The built-in font is derived from Inter (SIL Open Font License 1.1, see
+[src/font/OFL.txt](src/font/OFL.txt)). The photo textures in `textures/` are CC0 scans from [ambientCG](https://ambientcg.com)
 (public domain, see [textures/CREDITS.md](textures/CREDITS.md)). Models also get baked dirt in
 creases and near the floor, exported as vertex colour; `set dirt = 0` turns it off.
 

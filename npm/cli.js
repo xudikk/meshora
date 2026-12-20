@@ -5,10 +5,10 @@
 // meshora mcp          (MCP server on stdio: tools `meshora` and `meshora_docs`)
 const fs = require('fs');
 const path = require('path');
-const { build, reference, cheatsheet } = require('./index.js');
+const { build, reference, cheatsheet, downloadTextures, textureDirs } = require('./index.js');
 
 function usage() {
-  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--json]\n  meshora docs [--short]\n  meshora mcp');
+  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--json]\n  meshora docs [--short]\n  meshora textures [download]   photo texture library (CC0 scans)\n  meshora mcp');
   process.exit(2);
 }
 
@@ -73,6 +73,14 @@ const args = process.argv.slice(2);
 const cmd = args[0];
 if (!cmd) usage();
 if (cmd === 'mcp') mcp();
+else if (cmd === 'textures') {
+  if (args[1] === 'download') {
+    downloadTextures(args[2], (n) => console.log('got ' + n)).then((d) => console.log('photo textures in ' + d)).catch((e) => { console.error('download failed: ' + e.message); process.exit(1); });
+  } else {
+    const found = textureDirs().find((d) => fs.existsSync(path.join(d, 'manifest.json')));
+    console.log(found ? 'photo texture library: ' + found : 'no photo texture library found (procedural patterns are used); get it with: npx meshora textures download');
+  }
+}
 else if (cmd === 'docs') console.log(args.includes('--short') ? cheatsheet() : reference());
 else if (cmd === 'build' || cmd === 'check') {
   let input, out, preview, view = 'iso', json = false;

@@ -52,5 +52,42 @@ def cheatsheet() -> str:
     return _meshora.cheatsheet()
 
 
+_RAW = "https://raw.githubusercontent.com/xudikk/meshora/main/textures/"
+
+
+def download_textures(folder: _Optional[str] = None) -> str:
+    """Download the CC0 photo texture library (about 35 MB) to ~/.meshora/textures,
+    where Meshora finds it on its own. Returns the folder."""
+    import os
+    import urllib.request
+
+    folder = folder or os.path.join(os.path.expanduser("~"), ".meshora", "textures")
+    os.makedirs(folder, exist_ok=True)
+
+    def get(rel: str) -> bytes:
+        with urllib.request.urlopen(_RAW + rel, timeout=120) as r:
+            return r.read()
+
+    manifest = get("manifest.json")
+    for name in _json.loads(manifest):
+        os.makedirs(os.path.join(folder, name), exist_ok=True)
+        for f in ("color.jpg", "normal.jpg", "rough.jpg", "ao.jpg"):
+            try:
+                data = get(f"{name}/{f}")
+            except Exception:
+                if f in ("color.jpg", "normal.jpg"):
+                    raise
+                continue
+            with open(os.path.join(folder, name, f), "wb") as out:
+                out.write(data)
+    with open(os.path.join(folder, "manifest.json"), "wb") as out:
+        out.write(manifest)
+    return folder
+
+
 def _cli() -> None:
-    _meshora.run_cli(_sys.argv[1:])
+    args = _sys.argv[1:]
+    if args[:2] == ["textures", "download"]:
+        print("photo textures in " + download_textures(args[2] if len(args) > 2 else None))
+        return
+    _meshora.run_cli(args)

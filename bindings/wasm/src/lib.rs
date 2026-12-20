@@ -40,6 +40,14 @@ impl Output {
     }
 }
 
+/// Add a photo texture set (JPEG bytes; normal map in OpenGL convention) so materials can
+/// use real scans in WebAssembly, where there is no texture folder to read. `size` is the
+/// metres one tile covers.
+#[wasm_bindgen]
+pub fn add_photo(name: &str, size: f64, color: &[u8], normal: &[u8], rough: Option<Vec<u8>>, ao: Option<Vec<u8>>) -> Result<(), JsValue> {
+    meshora::photo::register(name, size, color, normal, rough.as_deref(), ao.as_deref()).map_err(|e| JsValue::from_str(&e))
+}
+
 /// Build a Meshora script. `view` is iso, front, side, back, top or grid.
 #[wasm_bindgen]
 pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {

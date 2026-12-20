@@ -106,10 +106,21 @@ fn hash(p: V3) -> u64 {
 
 /// Bake dirt into every vertex. `strength` 0..1. Glass and glowing parts stay clean
 /// and do not cast dirt.
-pub fn bake(nodes: &mut [(String, Mesh)], mats: &[Material], strength: f64) {
+pub fn bake(nodes: &mut [(String, Mesh)], mats: &mut [Material], strength: f64) {
     if strength <= 0.0 {
         return;
     }
+    // textured, opaque, non-glowing materials can show worn (lighter) edges: their vertex
+    // colour sits a little below 1 and the texture is lifted to compensate
+    const BASE: f64 = 0.88;
+    let wears: Vec<bool> = mats.iter().map(|m| m.has_texture() && !m.is_transparent() && m.emissive() == [0.0; 3]).collect();
+    for (m, w) in mats.iter_mut().zip(&wears) {
+        if *w {
+            m.lift = 1.0 / BASE;
+        }
+    }
+    let mats: &[Material] = mats;
+    let wears_of = |m: Option<usize>| m.map(|i| wears.get(i).copied().unwrap_or(false)).unwrap_or(false);
     let clean = |m: Option<usize>| m.and_then(|i| mats.get(i)).map(|m| m.is_transparent() || m.emissive() != [0.0; 3]).unwrap_or(false);
     let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut hi = -lo;
@@ -136,6 +147,7 @@ pub fn bake(nodes: &mut [(String, Mesh)], mats: &[Material], strength: f64) {
     // unique (position, normal) pairs
     let mut keys: HashMap<[i64; 6], usize> = HashMap::new();
     let mut work: Vec<(V3, V3)> = Vec::new();
+    let mut wear_ok: Vec<bool> = Vec::new();
     let key = |p: V3, n: V3| [(p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64, (n.x * 100.0).round() as i64, (n.y * 100.0).round() as i64, (n.z * 100.0).round() as i64];
     for (_, m) in nodes.iter() {
         for t in &m.tris {
@@ -147,6 +159,30 @@ pub fn bake(nodes: &mut [(String, Mesh)], mats: &[Material], strength: f64) {
                 if !keys.contains_key(&k) {
                     keys.insert(k, work.len());
                     work.push((v.p, v.n));
+                    wear_ok.push(wears_of(t.mat));
+                }
+            }
+        }
+    }
+    // convex curvature per vertex from its triangle edges: tight rounded edges score high
+    let mut curv = vec![0.0f64; work.len()];
+    for (_, m) in nodes.iter() {
+        for t in &m.tris {
+            if clean(t.mat) {
+                continue;
+            }
+            for e in 0..3 {
+                let (a, b) = (&t.v[e], &t.v[(e + 1) % 3]);
+                let d = a.p - b.p;
+                let l2 = d.dot(d);
+                if l2 < 1e-12 {
+                    continue;
+                }
+                let kappa = (a.n - b.n).dot(d) / l2;
+                for (v, _) in [(a, 0), (b, 1)] {
+                    if let Some(&i) = keys.get(&key(v.p, v.n)) {
+                        curv[i] = curv[i].max(kappa);
+                    }
                 }
             }
         }
@@ -199,6 +235,15 @@ pub fn bake(nodes: &mut [(String, Mesh)], mats: &[Material], strength: f64) {
             // faint large-scale unevenness so flat panels are not perfectly uniform
             let wob = ((p.x * 7.3 + p.z * 3.1).sin() * (p.y * 5.7 + p.x * 2.3).sin() + (p.z * 11.0 + p.y * 4.0).sin() * 0.5) * 0.02;
             let a = 1.0 - strength * (occl * 1.1).min(0.75) - strength * wob.abs();
+            let i = first + k;
+            let a = if wear_ok[i] {
+                // patchy wear on exposed edges, never where the edge is tucked away
+                let patch = 0.5 + 0.5 * ((p.x * 23.0 + p.y * 17.0).sin() * (p.z * 19.0 - p.x * 7.0).cos());
+                let wear = smoothstep(25.0, 160.0, curv[i]) * smoothstep(0.25, 0.75, patch) * (1.0 - occl * 2.0).max(0.0);
+                BASE * a + (1.0 - BASE) * (wear * (0.6 + strength)).min(1.0)
+            } else {
+                a
+            };
             *o = a.clamp(0.2, 1.0) as f32;
         }
     });

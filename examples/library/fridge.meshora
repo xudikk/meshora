@@ -44,7 +44,7 @@ rods   = rod([-0.25, 0, 0], [0.25, 0, 0], 0.0025).array(2, 0, 0, 0.46).move(0, 0
 shelves = rods.move(0, 0.3, 0).mat(wire).array(5, 0, 0.28, 0)
 
 // cans: aluminium body, silver lid, colour per row
-can    = lathe([[0, 0], [0.026, 0], [0.033, 0.008], [0.033, 0.112], [0.028, 0.121], [0, 0.121]], seg: 24)
+can    = lathe([[0, 0], [0.026, 0], [0.033, 0.008], [0.033, 0.112], [0.028, 0.121], [0, 0.121]], seg: 16)
 lid    = cylinder(0.027, 0.002).move(0, 0.121, 0)
 row    = (can.move(-0.2, 0.302, 0.17).array(6, 0.08, 0, 0) + can.move(-0.2, 0.302, 0.09).array(6, 0.08, 0, 0) + can.move(-0.2, 0.302, 0.01).array(6, 0.08, 0, 0))
 cans   = row.mat(red) + row.move(0, 0.56, 0).mat(blue) + row.move(0, 1.12, 0).mat(lime)
@@ -52,7 +52,7 @@ lids   = (lid.move(-0.2, 0.302, 0.17).array(6, 0.08, 0, 0) + lid.move(-0.2, 0.30
 lids   = (lids + lids.move(0, 0.56, 0) + lids.move(0, 1.12, 0)).mat(silver)
 
 // half-litre bottles on the other two shelves
-bottle = lathe([[0, 0], [0.03, 0], [0.032, 0.01], [0.032, 0.13], [0.026, 0.16], [0.013, 0.19], [0.013, 0.205], [0, 0.205]], seg: 20)
+bottle = lathe([[0, 0], [0.03, 0], [0.032, 0.01], [0.032, 0.13], [0.026, 0.16], [0.013, 0.19], [0.013, 0.205], [0, 0.205]], seg: 16)
 label  = cylinder(0.0325, 0.06, seg: 20).move(0, 0.08, 0)
 cap    = cylinder(0.014, 0.018, seg: 16).move(0, 0.214, 0)
 brow   = bottle.move(-0.2, 0.582, 0.15).array(6, 0.08, 0, 0) + bottle.move(-0.2, 0.582, 0.05).array(6, 0.08, 0, 0)

@@ -87,6 +87,19 @@ fn dirt_is_baked_into_vertex_colours() {
 }
 
 #[test]
+fn text_and_stitches() {
+    let r = ok("t = text(\"$8 Ўў o'g'\", size: 0.1, depth: 0.01).mat(plastic())\nexport t");
+    let h = r["size_m"][1].as_f64().unwrap();
+    assert!(h > 0.09 && h < 0.2, "capital height should be about 0.1 m, got {h}");
+    let flat = ok("t = text(\"A\", size: 0.1, depth: 0).mat(plastic())\nexport t");
+    assert!(flat["size_m"][2].as_f64().unwrap() < 1e-6);
+    assert!(err("t = text(\"漢\")").contains("no 漢"));
+    let s = ok("s = stitches(rect(0.2, 0.2), closed: 1, every: 0.01).mat(plastic())\nexport s");
+    let n = s["triangles"].as_u64().unwrap();
+    assert!((280..=340).contains(&n), "80 stitches of 4 triangles expected, got {n}");
+}
+
+#[test]
 fn errors_point_to_the_fix() {
     assert!(err("a = boks(1, 1, 1)").contains("Did you mean 'box'"));
     assert!(err("a = box(1, 1, 1).mov(0, 1, 0)").contains("Did you mean 'move'"));

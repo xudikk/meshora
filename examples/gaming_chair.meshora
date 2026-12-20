@@ -31,7 +31,9 @@ centre  = cushion(0.16, 0.028, 0.44, soft: 0.45).move(0, 0.478, 0.035).mat(red)
 roll    = cushion(0.1, 0.12, 0.52, soft: 0.5).bend(-12, along: z, toward: y).move(0.215, 0.465, 0.02).mat(red).mirror(x)
 seampath = rect(0.42, 0.46, round: 0.06)
 piping  = sweep(circle(0.004), seampath, closed: 1).rotate(90, 0, 0).move(0, 0.468, 0.02).mat(red)
-seat    = seatpad + centre + roll + piping
+thread  = plastic(color: #e8e8e8, rough: 0.6)
+seatstitch = stitches(rect(0.13, 0.41, round: 0.035), closed: 1).rotate(90, 0, 0).move(0, 0.4935, 0.035).mat(thread)
+seat    = seatpad + centre + roll + piping + seatstitch
 
 // --- backrest: racing shell with shoulder wings, neck, crown and harness slots
 outline = [[-0.24, 0], [0.24, 0], [0.26, 0.36], [0.28, 0.54], [0.19, 0.63], [0.14, 0.66], [0.14, 0.72], [0.17, 0.745], [0.17, 0.85], [0.14, 0.875], [-0.14, 0.875], [-0.17, 0.85], [-0.17, 0.745], [-0.14, 0.72], [-0.14, 0.66], [-0.19, 0.63], [-0.28, 0.54], [-0.26, 0.36]]
@@ -41,9 +43,10 @@ backcover = extrude(outline, 0.02, round: 0.008).scale(0.97, 0.98, 1).move(0, 0.
 wing    = extrude([[0.15, 0.04], [0.25, 0.04], [0.27, 0.36], [0.29, 0.54], [0.21, 0.61], [0.17, 0.54], [0.19, 0.36]], 0.07, round: 0.028).move(0, 0, 0.06).mat(red).mirror(x)
 stripes = extrude(rect(0.03, 0.5, round: 0.012), 0.012, round: 0.005).move(0.085, 0.33, 0.065).mat(red).mirror(x)
 edge    = sweep(circle(0.0045), outline, closed: 1).move(0, 0, 0.035).mat(red)
+backstitch = stitches(rect(0.022, 0.485, round: 0.008), closed: 1).move(0.085, 0.33, 0.0718).mat(thread).mirror(x)
 head    = cushion(0.25, 0.1, 0.075, soft: 0.5).move(0, 0.79, 0.095).mat(black)
 lumbar  = cushion(0.32, 0.14, 0.1, soft: 0.5).wrinkle(2mm, 5cm).move(0, 0.26, 0.11).mat(black)
-back    = (shell + backcover + wing + stripes + edge).bend(20, along: x, toward: z) + head + lumbar
+back    = (shell + backcover + wing + stripes + edge + backstitch).bend(20, along: x, toward: z) + head + lumbar
 back    = back.rotate(-11, 0, 0).move(0, 0.46, -0.26)
 
 // --- 4D armrests: post with a cover, padded top

@@ -48,6 +48,34 @@ pub fn dirs() -> Vec<PathBuf> {
     v
 }
 
+/// Sets handed over in memory (WebAssembly has no file system): name -> photo.
+fn registered() -> &'static Mutex<HashMap<String, Arc<Photo>>> {
+    static R: OnceLock<Mutex<HashMap<String, Arc<Photo>>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Add a photo set from JPEG bytes (colour and OpenGL normal map required). Returns an
+/// error when an image cannot be decoded.
+pub fn register(name: &str, size: f64, color: &[u8], normal: &[u8], rough: Option<&[u8]>, ao: Option<&[u8]>) -> Result<(), String> {
+    let dec = |b: &[u8], what: &str| decode_jpg(b).ok_or(format!("{name}: cannot read the {what} image (JPEG expected)"));
+    let p = make(name, size, dec(color, "colour")?, dec(normal, "normal")?, rough.map(|b| dec(b, "roughness")).transpose()?, ao.map(|b| dec(b, "occlusion")).transpose()?);
+    registered().lock().map_err(|_| "texture registry busy".to_string())?.insert(name.to_string(), Arc::new(p));
+    if let Ok(mut c) = cache().lock() {
+        c.remove(name);
+    }
+    Ok(())
+}
+
+fn make(name: &str, size: f64, color: Img, normal: Img, rough: Option<Img>, ao: Option<Img>) -> Photo {
+    let lum = |c: [u8; 3]| {
+        let l = |v: u8| crate::material::srgb_to_lin(v as f64 / 255.0);
+        0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2])
+    };
+    let mean_lum = color.px.iter().map(|&c| lum(c)).sum::<f64>() / color.px.len() as f64;
+    let mean_rough = rough.as_ref().map(|r| r.px.iter().map(|c| c[0] as f64 / 255.0).sum::<f64>() / r.px.len() as f64).unwrap_or(0.5);
+    Photo { name: name.to_string(), size, color, normal, rough, ao, mean_lum: mean_lum.max(1e-4), mean_rough }
+}
+
 fn library() -> Option<(PathBuf, serde_json::Value)> {
     for d in dirs() {
         let m = d.join("manifest.json");
@@ -61,7 +89,10 @@ fn library() -> Option<(PathBuf, serde_json::Value)> {
 }
 
 fn load_jpg(p: &std::path::Path) -> Option<Img> {
-    let bytes = std::fs::read(p).ok()?;
+    decode_jpg(&std::fs::read(p).ok()?)
+}
+
+fn decode_jpg(bytes: &[u8]) -> Option<Img> {
     let mut dec = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
     let data = dec.decode().ok()?;
     let info = dec.info()?;
@@ -85,19 +116,31 @@ fn cache() -> &'static Mutex<HashMap<String, Option<Arc<Photo>>>> {
 
 /// Names of the sets in the library that can be found from here.
 pub fn available() -> Vec<String> {
-    match library() {
-        Some((_, j)) => j.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default(),
-        None => Vec::new(),
+    let mut v: Vec<String> = registered().lock().map(|r| r.keys().cloned().collect()).unwrap_or_default();
+    if let Some((_, j)) = library() {
+        for k in j.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            if !v.contains(&k) {
+                v.push(k);
+            }
+        }
     }
+    v.sort();
+    v
 }
 
 /// Metres one tile of a set covers, without loading its images.
 pub fn tile_size(name: &str) -> Option<f64> {
+    if let Some(p) = registered().lock().ok()?.get(name) {
+        return Some(p.size);
+    }
     let (_, j) = library()?;
     j.get(name)?.get("size")?.as_f64()
 }
 
 pub fn find(name: &str) -> Option<Arc<Photo>> {
+    if let Some(p) = registered().lock().ok()?.get(name) {
+        return Some(p.clone());
+    }
     if cfg!(target_arch = "wasm32") {
         return None;
     }
@@ -112,22 +155,7 @@ pub fn find(name: &str) -> Option<Arc<Photo>> {
         let normal = load_jpg(&d.join("normal.jpg"))?;
         let rough = load_jpg(&d.join("rough.jpg"));
         let ao = load_jpg(&d.join("ao.jpg"));
-        let lum = |c: [u8; 3]| {
-            let l = |v: u8| crate::material::srgb_to_lin(v as f64 / 255.0);
-            0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2])
-        };
-        let mean_lum = color.px.iter().map(|&c| lum(c)).sum::<f64>() / color.px.len() as f64;
-        let mean_rough = rough.as_ref().map(|r| r.px.iter().map(|c| c[0] as f64 / 255.0).sum::<f64>() / r.px.len() as f64).unwrap_or(0.5);
-        Some(Arc::new(Photo {
-            name: name.to_string(),
-            size: e.get("size").and_then(|s| s.as_f64()).unwrap_or(1.0),
-            color,
-            normal,
-            rough,
-            ao,
-            mean_lum: mean_lum.max(1e-4),
-            mean_rough,
-        }))
+        Some(Arc::new(make(name, e.get("size").and_then(|s| s.as_f64()).unwrap_or(1.0), color, normal, rough, ao)))
     })();
     cache().lock().ok()?.insert(name.to_string(), got.clone());
     got

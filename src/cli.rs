@@ -97,7 +97,7 @@ pub fn run(args: Vec<String>) {
                 let ok = d.join("manifest.json").exists();
                 sayln!("  {} {}", if ok { "*" } else { " " }, d.display());
             }
-            sayln!("get it: python tools/fetch_textures.py ~/.meshora/textures  (CC0 scans from ambientCG)");
+            sayln!("get it: meshora textures download (Python or npm package), or python tools/fetch_textures.py ~/.meshora/textures");
         }
         "mcp" => mcp::serve(),
         "check" => {
