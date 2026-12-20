@@ -461,6 +461,8 @@ pub struct Scene {
     pub nodes: Vec<(String, Mesh)>,
     pub materials: Vec<Material>,
     pub texsize: usize,
+    /// JPEG quality for textures (0 = lossless PNG)
+    pub quality: u8,
     pub warnings: Vec<String>,
 }
 
@@ -468,25 +470,26 @@ struct Ctx {
     vars: HashMap<String, Value>,
     materials: Vec<Material>,
     texsize: usize,
+    quality: u8,
     name: String,
     warnings: Vec<String>,
 }
 
 pub const FUNCTIONS: &[(&str, &str)] = &[
-    ("box(w, h, d, round: 0, seg: 4)", "box centered at origin; round = edge radius"),
-    ("sphere(r, seg: 32)", "UV sphere"),
-    ("cylinder(r, h, top: r, seg: 32, caps: 1)", "cylinder along Y; top = top radius (frustum)"),
-    ("cone(r, h, seg: 32)", "cone along Y, tip up"),
-    ("tube(r, h, thick, seg: 32)", "hollow pipe along Y"),
-    ("torus(r, thick, seg: 48, seg2: 16)", "ring in the XZ plane; thick = tube radius"),
-    ("capsule(r, h, seg: 32)", "pill along Y, h = total height"),
+    ("box(w, h, d, round: 0, seg: auto)", "box centered at origin; round = edge radius"),
+    ("sphere(r, seg: auto)", "UV sphere"),
+    ("cylinder(r, h, top: r, seg: auto, caps: 1)", "cylinder along Y; top = top radius (frustum)"),
+    ("cone(r, h, seg: auto)", "cone along Y, tip up"),
+    ("tube(r, h, thick, seg: auto)", "hollow pipe along Y"),
+    ("torus(r, thick, seg: auto, seg2: auto)", "ring in the XZ plane; thick = tube radius"),
+    ("capsule(r, h, seg: auto)", "pill along Y, h = total height"),
     ("plane(w, d)", "flat quad facing up"),
     ("wedge(w, h, d)", "ramp: right-triangle prism, slope faces +Z"),
     ("prism(sides, r, h)", "flat-sided column along Y (hexagon etc.)"),
     ("extrude(points, depth, round: 0, seg: 4, smooth: 30)", "2D profile [[x,y],...] in the XY plane pushed along Z, centered; round = soft edge radius (cushions, backrests)"),
-    ("lathe(points, seg: 32, angle: 360, smooth: 40)", "revolve [[radius,y],...] around Y (vases, legs, knobs)"),
+    ("lathe(points, seg: auto, angle: 360, smooth: 40)", "revolve [[radius,y],...] around Y (vases, legs, knobs)"),
     ("rect(w, h, round: 0, seg: 4)", "2D profile points of a (rounded) rectangle"),
-    ("circle(r, seg: 32)", "2D profile points of a circle"),
+    ("circle(r, seg: auto)", "2D profile points of a circle"),
     ("ngon(sides, r)", "2D profile points of a regular polygon"),
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
@@ -729,6 +732,8 @@ impl Ctx {
         let at = a.at;
         let mesh = |m: Mesh| Ok(Value::Mesh(Rc::new(m)));
         let segs = |x: f64| x.round().clamp(3.0, 512.0) as usize;
+        // automatic circle resolution: small parts get fewer segments
+        let auto = |r: f64| ((8.0 + r.abs() * 160.0) / 4.0).round().clamp(3.0, 12.0) * 4.0;
         match name {
             "box" | "cube" => {
                 a.check_named(&["w", "h", "d", "round", "seg", "size"])?;
@@ -745,53 +750,54 @@ impl Ctx {
                     (a.positive(0, "w")?, a.positive(1, "h")?, a.positive(2, "d")?)
                 };
                 let r = a.num_or(3, "round", 0.0)?;
-                let seg = a.num_or(4, "seg", 4.0)?.round().clamp(1.0, 32.0) as usize;
+                let auto_seg = if r < 0.006 { 2.0 } else if r < 0.025 { 3.0 } else { 4.0 };
+                let seg = a.num_or(4, "seg", auto_seg)?.round().clamp(1.0, 32.0) as usize;
                 mesh(if r > 0.0 { prim::rounded_box(w, h, d, r, seg) } else { prim::cuboid(w, h, d) })
             }
             "sphere" => {
                 a.check_named(&["r", "seg"])?;
                 let r = a.positive(0, "r")?;
-                let s = segs(a.num_or(1, "seg", 32.0)?);
-                mesh(prim::sphere(r, s))
+                let s = segs(a.num_or(1, "seg", auto(r) + 8.0)?);
+                mesh(prim::wrap_uv(prim::sphere(r, s), prim::Wrap::Sphere, r))
             }
             "cylinder" => {
                 a.check_named(&["r", "h", "top", "seg", "caps"])?;
                 let r = a.num(0, "r")?;
                 let h = a.positive(1, "h")?;
                 let top = a.num_or(2, "top", r)?;
-                let s = segs(a.num_or(3, "seg", 32.0)?);
+                let s = segs(a.num_or(3, "seg", auto(r.max(top)))?);
                 let caps = a.num_or(4, "caps", 1.0)? > 0.0;
-                mesh(prim::cylinder(r, top, h, s, caps))
+                mesh(prim::wrap_uv(prim::cylinder(r, top, h, s, caps), prim::Wrap::Cylinder, r.max(top)))
             }
             "cone" => {
                 a.check_named(&["r", "h", "seg"])?;
                 let r = a.positive(0, "r")?;
                 let h = a.positive(1, "h")?;
-                let s = segs(a.num_or(2, "seg", 32.0)?);
-                mesh(prim::cylinder(r, 0.0, h, s, true))
+                let s = segs(a.num_or(2, "seg", auto(r))?);
+                mesh(prim::wrap_uv(prim::cylinder(r, 0.0, h, s, true), prim::Wrap::Cylinder, r))
             }
             "tube" | "pipe" => {
                 a.check_named(&["r", "h", "thick", "seg"])?;
                 let r = a.positive(0, "r")?;
                 let h = a.positive(1, "h")?;
                 let t = a.positive(2, "thick")?;
-                let s = segs(a.num_or(3, "seg", 32.0)?);
-                mesh(prim::tube(r, h, t, s))
+                let s = segs(a.num_or(3, "seg", auto(r))?);
+                mesh(prim::wrap_uv(prim::tube(r, h, t, s), prim::Wrap::Cylinder, r))
             }
             "torus" | "ring" => {
                 a.check_named(&["r", "thick", "seg", "seg2"])?;
                 let r = a.positive(0, "r")?;
                 let t = a.positive(1, "thick")?;
-                let s = segs(a.num_or(2, "seg", 48.0)?);
-                let s2 = segs(a.num_or(3, "seg2", 16.0)?);
+                let s = segs(a.num_or(2, "seg", auto(r) + 8.0)?);
+                let s2 = segs(a.num_or(3, "seg2", auto(t))?);
                 mesh(prim::torus(r, t, s, s2))
             }
             "capsule" => {
                 a.check_named(&["r", "h", "seg"])?;
                 let r = a.positive(0, "r")?;
                 let h = a.positive(1, "h")?;
-                let s = segs(a.num_or(2, "seg", 32.0)?);
-                mesh(prim::capsule(r, h, s))
+                let s = segs(a.num_or(2, "seg", auto(r))?);
+                mesh(prim::wrap_uv(prim::capsule(r, h, s), prim::Wrap::Cylinder, r))
             }
             "plane" => {
                 a.check_named(&["w", "d"])?;
@@ -825,10 +831,11 @@ impl Ctx {
                 if p.iter().any(|q| q[0] < 0.0) {
                     return err(at, "lathe: radius (first number of each point) must be >= 0");
                 }
-                let s = segs(a.num_or(1, "seg", 32.0)?);
+                let rmax = p.iter().fold(0.0f64, |m, q| m.max(q[0]));
+                let s = segs(a.num_or(1, "seg", auto(rmax))?);
                 let ang = a.num_or(2, "angle", 360.0)?;
                 let sm = a.num_or(3, "smooth", 40.0)?;
-                prim::lathe(&p, s, ang, sm).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+                prim::lathe(&p, s, ang, sm).map(|m| Value::Mesh(Rc::new(if ang >= 359.999 { prim::wrap_uv(m, prim::Wrap::Cylinder, rmax) } else { m }))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
             }
             "rect" => {
                 a.check_named(&["w", "h", "round", "seg"])?;
@@ -853,7 +860,7 @@ impl Ctx {
             "circle" => {
                 a.check_named(&["r", "seg"])?;
                 let r = a.positive(0, "r")?;
-                let s = segs(a.num_or(1, "seg", 32.0)?);
+                let s = segs(a.num_or(1, "seg", auto(r))?);
                 Ok(pts_value(prim::regular_polygon(s, r)))
             }
             "ngon" | "polygon" => {
@@ -916,7 +923,6 @@ impl Ctx {
                         };
                         m.apply(&k, &p).map_err(|e| Error { line: at.0, col: at.1, msg: format!("{name}: {e}") })?;
                     }
-                    m.seed = m.seed.wrapping_add(self.materials.len() as u32 * 31);
                     self.materials.push(m);
                     return Ok(Value::Mat(self.materials.len() - 1));
                 }
@@ -1075,7 +1081,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, name: "model".into(), warnings: Vec::new() };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), warnings: Vec::new() };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -1108,7 +1114,25 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         cx.texsize = n;
                     }
                     ("name", Value::Str(s)) | ("name", Value::Sym(s)) => cx.name = s,
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: texsize, name)")),
+                    ("quality", Value::Sym(s)) | ("quality", Value::Str(s)) => match s.as_str() {
+                        "low" => {
+                            cx.texsize = 256;
+                            cx.quality = 78;
+                        }
+                        "medium" => {
+                            cx.texsize = 512;
+                            cx.quality = 85;
+                        }
+                        "high" => {
+                            cx.texsize = 1024;
+                            cx.quality = 92;
+                        }
+                        "lossless" => {
+                            cx.quality = 0;
+                        }
+                        _ => return err(pos, "quality must be low, medium, high or lossless"),
+                    },
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name)")),
                 }
             }
             Stmt::Export(items) => {
@@ -1139,5 +1163,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, warnings: cx.warnings })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, warnings: cx.warnings })
 }

@@ -74,6 +74,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut hi = -lo;
     let mut used_names = Vec::new();
+    let mut img_seen: HashMap<Vec<u8>, usize> = HashMap::new();
 
     for (name, mesh) in &scene.nodes {
         let mut groups: Vec<(usize, Vec<&Tri>)> = Vec::new();
@@ -99,16 +100,34 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                 let mut jm = json!({"name": m.name});
                 if m.has_texture() {
                     let ts = cache.get(mi, m, scene.texsize).clone();
-                    let mut add_img = |data: &[[u8; 3]]| -> usize {
-                        let png = material::png_rgb(data, ts.size, ts.size);
-                        let bv = bin.push(&png, None);
-                        gl_img.push(json!({"bufferView": bv, "mimeType": "image/png"}));
+                    let q = scene.quality;
+                    let mut add_img = |data: &[[u8; 3]], size: usize, quality: u8, keep: bool| -> usize {
+                        let (bytes, mime) = if q == 0 {
+                            (material::png_rgb(data, size, size), "image/png")
+                        } else {
+                            (material::jpeg_rgb(data, size, size, quality, keep), "image/jpeg")
+                        };
+                        // identical maps (same pattern, other color) are stored once
+                        if let Some(&t) = img_seen.get(&bytes) {
+                            return t;
+                        }
+                        let bv = bin.push(&bytes, None);
+                        gl_img.push(json!({"bufferView": bv, "mimeType": mime}));
                         gl_tex.push(json!({"sampler": 0, "source": gl_img.len() - 1}));
+                        img_seen.insert(bytes, gl_tex.len() - 1);
                         gl_tex.len() - 1
                     };
-                    let a = add_img(&ts.albedo);
-                    let o = add_img(&ts.orm);
-                    let n = add_img(&ts.normal);
+                    // albedo full size; occlusion/roughness/metal at half size (smooth data);
+                    // normal map full size, no chroma subsampling
+                    let a = add_img(&ts.albedo, ts.size, q, false);
+                    let (orm_px, orm_size) = if q == 0 || ts.size < 128 { (ts.orm.clone(), ts.size) } else { (material::half(&ts.orm, ts.size), ts.size / 2) };
+                    let o = add_img(&orm_px, orm_size, q, true);
+                    // normal map at half size unless quality is high (>= 90) or lossless
+                    let n = if q == 0 || q >= 90 || ts.size < 128 {
+                        add_img(&ts.normal, ts.size, if q == 0 { 0 } else { q.saturating_sub(5) }, true)
+                    } else {
+                        add_img(&material::renorm(&material::half(&ts.normal, ts.size)), ts.size / 2, q, true)
+                    };
                     pbr = json!({
                         "baseColorFactor": [1.0, 1.0, 1.0, m.opacity],
                         "metallicFactor": 1.0,
@@ -146,7 +165,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             let mut tan_acc: Vec<(V3, V3)> = Vec::new();
             for t in &tris {
                 // per-triangle tangent (dP/du) and image-up bitangent (-dP/dv)
-                let tuv: Vec<[f64; 2]> = t.v.iter().map(|v| [v.uv[0] / tile, v.uv[1] / tile]).collect();
+                let tuv: Vec<[f64; 2]> = (0..3).map(|k| t.tex_uv(k, tile)).collect();
                 let e1 = t.v[1].p - t.v[0].p;
                 let e2 = t.v[2].p - t.v[0].p;
                 let (du1, dv1, du2, dv2) = (tuv[1][0] - tuv[0][0], tuv[1][1] - tuv[0][1], tuv[2][0] - tuv[0][0], tuv[2][1] - tuv[0][1]);
@@ -157,8 +176,8 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                 } else {
                     (V3::ZERO, V3::ZERO)
                 };
-                for v in &t.v {
-                    let uv = [v.uv[0] / tile, v.uv[1] / tile];
+                for (vk, v) in t.v.iter().enumerate() {
+                    let uv = tuv[vk];
                     let key = [
                         (v.p.x * 1e5).round() as i64,
                         (v.p.y * 1e5).round() as i64,
@@ -166,8 +185,8 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         (v.n.x * 1e3).round() as i64,
                         (v.n.y * 1e3).round() as i64,
                         (v.n.z * 1e3).round() as i64,
-                        (uv[0] * 1e4).round() as i64,
-                        (uv[1] * 1e4).round() as i64,
+                        if m.has_texture() { (uv[0] * 1e4).round() as i64 } else { 0 },
+                        if m.has_texture() { (uv[1] * 1e4).round() as i64 } else { 0 },
                     ];
                     let id = *map.entry(key).or_insert_with(|| {
                         let p = [v.p.x as f32, v.p.y as f32, v.p.z as f32];
@@ -198,9 +217,13 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             let bn = bin.push(&f32s(&nor), Some(34962));
             accessors.push(json!({"bufferView": bn, "componentType": 5126, "count": nv, "type": "VEC3"}));
             let an = accessors.len() - 1;
-            let bu = bin.push(&f32s(&uvs), Some(34962));
-            accessors.push(json!({"bufferView": bu, "componentType": 5126, "count": nv, "type": "VEC2"}));
-            let au = accessors.len() - 1;
+            let au = if m.has_texture() {
+                let bu = bin.push(&f32s(&uvs), Some(34962));
+                accessors.push(json!({"bufferView": bu, "componentType": 5126, "count": nv, "type": "VEC2"}));
+                accessors.len() - 1
+            } else {
+                0
+            };
             let (ibytes, ctype): (Vec<u8>, u32) = if nv < 65536 {
                 (idx.iter().flat_map(|&i| (i as u16).to_le_bytes()).collect(), 5123)
             } else {
@@ -209,8 +232,9 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             let bi = bin.push(&ibytes, Some(34963));
             accessors.push(json!({"bufferView": bi, "componentType": ctype, "count": idx.len(), "type": "SCALAR"}));
             let ai = accessors.len() - 1;
-            let mut attrs = json!({"POSITION": ap, "NORMAL": an, "TEXCOORD_0": au});
+            let mut attrs = json!({"POSITION": ap, "NORMAL": an});
             if m.has_texture() {
+                attrs["TEXCOORD_0"] = json!(au);
                 let mut tans: Vec<f32> = Vec::with_capacity(nv * 4);
                 for (k, (tt, bb)) in tan_acc.iter().enumerate() {
                     let n = v3(nor[k * 3] as f64, nor[k * 3 + 1] as f64, nor[k * 3 + 2] as f64);
@@ -425,7 +449,7 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
                     if t.len() < 3 {
                         break;
                     }
-                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat };
+                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat, wrap: [0.0; 2] };
                     if nor.is_none() {
                         let f = tri.face_normal();
                         for v in tri.v.iter_mut() {
@@ -447,5 +471,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, warnings: vec![] })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, warnings: vec![] })
 }

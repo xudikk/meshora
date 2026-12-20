@@ -1,3 +1,16 @@
+Meshora script -> textured .glb (Godot, three.js, Blender). Meters, Y up, front = +Z, shapes start centered on the origin. One statement per line.
+name = expr | export a, b | set quality = low|medium|high | comments: //
+Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2) cone(r,h) tube(r,h,thick) torus(r,thick) capsule(r,h) plane(w,d) wedge(w,h,d) prism(sides,r,h) extrude(points,depth, round:r) lathe([[r,y],...])
+2D points: rect(w,h, round:r) circle(r) ngon(n,r) or [[x,y],...]
+Methods: .move(x,y,z) .rotate(x,y,z) degrees .scale(s) .mirror(x) adds a mirrored copy .flip(x) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .ground() .center()
+Combine: a + b | cut: a - b | overlap: a & b | true union: union(a,b)
+Materials: wood leather fabric metal chrome plastic rubber concrete marble brick tiles glass neon plain; first argument is the color, options rough metal size detail glow opacity. Units: 5cm, 12mm.
+Example:
+oak = wood(#b98a58)
+top = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
+legs = box(0.04, 0.72, 0.04).move(0.55, 0.36, 0.3).mat(oak).grain(y).mirror(x).mirror(z)
+export top, legs
+
 # Meshora language reference
 
 Meshora turns a short text script into a textured 3D model (`.glb`, glTF 2.0) that opens
@@ -17,7 +30,9 @@ one statement per line, plain function calls, clear errors with line numbers.
 - Numbers support `+ - * /` and parentheses: `h = 0.72` then `.move(0, h / 2, 0)`.
 - Lists: `[1, 2]`, points: `[[0, 0], [1, 0], [0, 1]]`. Colors: `#c4161c` or names
   (`white`, `black`, `oak`, `walnut`, ...). Comments start with `//`.
-- `set name = "chair"` names the model, `set texsize = 1024` sets texture resolution (default 512).
+- `set name = "chair"` names the model. `set quality = low | medium | high | lossless` picks texture size and
+  compression (default medium: 512 px JPEG); `set texsize = 1024` overrides the size.
+- Circle resolution (`seg`) and edge rounding segments are chosen automatically from the size; pass `seg:` to override.
 
 ## Minimal example
 
@@ -46,20 +61,20 @@ export top, legs
 
 ## Shapes and helpers
 
-- `box(w, h, d, round: 0, seg: 4)`: box centered at origin; round = edge radius
-- `sphere(r, seg: 32)`: UV sphere
-- `cylinder(r, h, top: r, seg: 32, caps: 1)`: cylinder along Y; top = top radius (frustum)
-- `cone(r, h, seg: 32)`: cone along Y, tip up
-- `tube(r, h, thick, seg: 32)`: hollow pipe along Y
-- `torus(r, thick, seg: 48, seg2: 16)`: ring in the XZ plane; thick = tube radius
-- `capsule(r, h, seg: 32)`: pill along Y, h = total height
+- `box(w, h, d, round: 0, seg: auto)`: box centered at origin; round = edge radius
+- `sphere(r, seg: auto)`: UV sphere
+- `cylinder(r, h, top: r, seg: auto, caps: 1)`: cylinder along Y; top = top radius (frustum)
+- `cone(r, h, seg: auto)`: cone along Y, tip up
+- `tube(r, h, thick, seg: auto)`: hollow pipe along Y
+- `torus(r, thick, seg: auto, seg2: auto)`: ring in the XZ plane; thick = tube radius
+- `capsule(r, h, seg: auto)`: pill along Y, h = total height
 - `plane(w, d)`: flat quad facing up
 - `wedge(w, h, d)`: ramp: right-triangle prism, slope faces +Z
 - `prism(sides, r, h)`: flat-sided column along Y (hexagon etc.)
 - `extrude(points, depth, round: 0, seg: 4, smooth: 30)`: 2D profile [[x,y],...] in the XY plane pushed along Z, centered; round = soft edge radius (cushions, backrests)
-- `lathe(points, seg: 32, angle: 360, smooth: 40)`: revolve [[radius,y],...] around Y (vases, legs, knobs)
+- `lathe(points, seg: auto, angle: 360, smooth: 40)`: revolve [[radius,y],...] around Y (vases, legs, knobs)
 - `rect(w, h, round: 0, seg: 4)`: 2D profile points of a (rounded) rectangle
-- `circle(r, seg: 32)`: 2D profile points of a circle
+- `circle(r, seg: auto)`: 2D profile points of a circle
 - `ngon(sides, r)`: 2D profile points of a regular polygon
 - `union(a, b, ...)`: true boolean union (removes hidden inner faces)
 - `group(a, b, ...)`: combine shapes without cutting (same as a + b)
@@ -106,13 +121,15 @@ All presets accept: `color`, `color2`, `rough` (0..1), `metal` (0..1), `size` (m
 texture repeat), `bump` (normal-map strength), `opacity` (0..1), `glow` (emission strength),
 `detail` (pattern density: rings, pebbles, threads, rows), `planks` (wood boards per repeat), `seed`.
 
-Textured materials export three tileable PNG maps per material (base color, occlusion-roughness-
-metallic, normal map) following glTF PBR, so Godot imports them as a StandardMaterial3D with
+Textured materials export three tileable maps per material (base color, occlusion-roughness-
+metallic, normal map; JPEG by default, identical maps stored once) following glTF PBR, so Godot imports them as a StandardMaterial3D with
 no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` above 1).
 
 ## Output
 
 - `meshora build model.meshora -o model.glb --preview model.png` writes the model and a preview.
 - `meshora check model.meshora` prints size, triangle count, warnings, or the first error.
-- `meshora mcp` runs an MCP server with tools `build_model`, `preview_model`, `check_script`,
-  `get_reference`, `list_materials`.
+- Use `-` as the file to read the script from stdin, and `--json` for one machine-readable line.
+- `meshora mcp` runs an MCP server with two tools: `meshora` (script in, report + preview out,
+  `save` writes the .glb) and `meshora_docs` (this reference). The short guide is inside the tool
+  description, so most agents never need to call `meshora_docs`.

@@ -547,3 +547,67 @@ pub fn extrude_round(points: &[[f64; 2]], depth: f64, r: f64, seg: usize, smooth
     }
     Ok(finish(m, 0))
 }
+
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Wrap {
+    /// u = along Y (grain runs along the axis), v = around Y
+    Cylinder,
+    /// u = around Y, v = from the north pole down
+    Sphere,
+}
+
+/// Seamless mapping for shapes of revolution around Y. Caps (faces pointing up/down)
+/// keep planar mapping. `r` is the reference radius whose circumference is wrapped.
+pub fn wrap_uv(mut m: Mesh, kind: Wrap, r: f64) -> Mesh {
+    let circ = 2.0 * PI * r.max(1e-6);
+    for t in m.tris.iter_mut() {
+        let fnrm = t.face_normal();
+        if kind == Wrap::Cylinder && fnrm.y.abs() > 0.95 {
+            continue;
+        }
+        let mut fr = [0.0f64; 3];
+        let mut has = [false; 3];
+        for (k, v) in t.v.iter().enumerate() {
+            if v.p.x.hypot(v.p.z) > 1e-7 {
+                let a = (-v.p.z).atan2(v.p.x);
+                fr[k] = if a < 0.0 { a / (2.0 * PI) + 1.0 } else { a / (2.0 * PI) };
+                has[k] = true;
+            }
+        }
+        // fix the seam: a triangle spanning 0/1 gets its small values lifted
+        let known: Vec<f64> = (0..3).filter(|&k| has[k]).map(|k| fr[k]).collect();
+        if known.is_empty() {
+            continue;
+        }
+        let mx = known.iter().cloned().fold(f64::MIN, f64::max);
+        let mn = known.iter().cloned().fold(f64::MAX, f64::min);
+        if mx - mn > 0.5 {
+            for k in 0..3 {
+                if has[k] && fr[k] < 0.5 {
+                    fr[k] += 1.0;
+                }
+            }
+        }
+        let avg = (0..3).filter(|&k| has[k]).map(|k| fr[k]).sum::<f64>() / known.len() as f64;
+        for k in 0..3 {
+            if !has[k] {
+                fr[k] = avg; // pole / apex
+            }
+        }
+        for (k, v) in t.v.iter_mut().enumerate() {
+            match kind {
+                Wrap::Cylinder => v.uv = [v.p.y, fr[k] * circ],
+                Wrap::Sphere => {
+                    let rr = v.p.len().max(1e-9);
+                    v.uv = [fr[k] * circ, (v.p.y / rr).clamp(-1.0, 1.0).acos() * rr];
+                }
+            }
+        }
+        t.wrap = match kind {
+            Wrap::Cylinder => [0.0, circ],
+            Wrap::Sphere => [circ, 0.0],
+        };
+    }
+    m
+}

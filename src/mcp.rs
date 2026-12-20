@@ -1,5 +1,6 @@
-//! Minimal MCP (Model Context Protocol) server over stdio (JSON-RPC 2.0, one message per line).
-use crate::{build, docs, material, render, BuildOpts};
+//! MCP server over stdio (JSON-RPC 2.0, one message per line).
+//! Two tools: `meshora` (build + preview in one call) and `meshora_docs` (full reference).
+use crate::{build, docs, render, BuildOpts};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -7,38 +8,18 @@ use std::io::{BufRead, Write};
 fn tools() -> Value {
     json!([
         {
-            "name": "build_model",
-            "description": "Build a 3D model from a Meshora script and save it as a .glb file (textured PBR materials, ready for Godot/three.js/Blender). Returns stats, warnings or errors with line numbers, and a PNG preview. Call get_reference first if you don't know the language.",
-            "inputSchema": {"type": "object", "properties": {
-                "script": {"type": "string", "description": "Meshora script"},
-                "path": {"type": "string", "description": "where to write the .glb (default ./model.glb)"},
-                "preview": {"type": "boolean", "description": "return a PNG preview (default true)"},
-                "view": {"type": "string", "enum": ["iso", "front", "side", "back", "top", "low", "grid"], "description": "preview camera (default iso; grid = 4 views)"}
-            }, "required": ["script"]}
-        },
-        {
-            "name": "preview_model",
-            "description": "Render a Meshora script to a PNG without writing files. Use it to check shapes and materials while iterating.",
+            "name": "meshora",
+            "description": format!("Build a 3D model from a Meshora script. Returns a short report (size, triangles, warnings, or the error line) and a PNG preview. Give `save` to write the .glb file.\n\n{}", docs::cheatsheet()),
             "inputSchema": {"type": "object", "properties": {
                 "script": {"type": "string"},
-                "view": {"type": "string", "enum": ["iso", "front", "side", "back", "top", "low", "grid"]},
-                "azimuth": {"type": "number", "description": "custom camera azimuth in degrees (0 = front)"},
-                "elevation": {"type": "number", "description": "custom camera elevation in degrees"}
+                "save": {"type": "string", "description": "path of the .glb to write; omit to only preview"},
+                "view": {"type": "string", "enum": ["iso", "front", "side", "back", "top", "grid"], "description": "camera, default iso"},
+                "image": {"type": "boolean", "description": "return the PNG preview, default true"}
             }, "required": ["script"]}
         },
         {
-            "name": "check_script",
-            "description": "Parse and evaluate a Meshora script; returns triangle counts, size and warnings, or the first error with its line number. Fast, no rendering.",
-            "inputSchema": {"type": "object", "properties": {"script": {"type": "string"}}, "required": ["script"]}
-        },
-        {
-            "name": "get_reference",
-            "description": "The Meshora language reference: shapes, methods, booleans, materials, with examples.",
-            "inputSchema": {"type": "object", "properties": {}}
-        },
-        {
-            "name": "list_materials",
-            "description": "Material presets (wood, leather, fabric, metal, ...) and their options.",
+            "name": "meshora_docs",
+            "description": "Full Meshora reference: every shape, method, material option and modeling tips.",
             "inputSchema": {"type": "object", "properties": {}}
         }
     ])
@@ -49,36 +30,37 @@ fn text(s: String, is_error: bool) -> Value {
 }
 
 fn call(name: &str, args: &Value) -> Value {
-    let script = args["script"].as_str().unwrap_or("").to_string();
-    let view_s = args["view"].as_str().unwrap_or("iso");
-    let grid = view_s == "grid";
-    let view = render::View::parse(view_s).unwrap_or(render::View::Iso);
     match name {
-        "get_reference" => text(docs::reference(), false),
-        "list_materials" => text(material::PRESETS.iter().map(|(n, d)| format!("{n}: {d}")).collect::<Vec<_>>().join("\n"), false),
-        "check_script" => {
-            let r = build(&script, BuildOpts { glb: true, preview: false, ..BuildOpts::default() });
-            text(r.report, !r.ok)
-        }
-        "preview_model" | "build_model" => {
-            let want_png = name == "preview_model" || args["preview"].as_bool().unwrap_or(true);
-            let angles = match (args["azimuth"].as_f64(), args["elevation"].as_f64()) {
-                (Some(a), Some(e)) => Some((a, e)),
-                (Some(a), None) => Some((a, 22.0)),
-                _ => None,
-            };
-            let r = build(&script, BuildOpts { glb: name == "build_model", preview: want_png, grid, view, width: 960, height: 720, ssaa: 2, angles });
+        "meshora_docs" => text(docs::reference(), false),
+        "meshora" => {
+            let script = args["script"].as_str().unwrap_or("").to_string();
+            let view_s = args["view"].as_str().unwrap_or("iso");
+            let want_png = args["image"].as_bool().unwrap_or(true);
+            let save = args["save"].as_str().map(|s| s.to_string());
+            let r = build(
+                &script,
+                BuildOpts {
+                    glb: save.is_some(),
+                    preview: want_png,
+                    grid: view_s == "grid",
+                    view: render::View::parse(view_s).unwrap_or(render::View::Iso),
+                    width: 800,
+                    height: 600,
+                    ssaa: 2,
+                    angles: None,
+                },
+            );
             if !r.ok {
                 return text(r.report, true);
             }
             let mut report = r.report;
-            if name == "build_model" {
-                let path = args["path"].as_str().unwrap_or("model.glb");
-                if let Err(e) = std::fs::write(path, r.glb.as_deref().unwrap_or(&[])) {
+            if let Some(path) = save {
+                let path = if path.ends_with(".glb") { path } else { format!("{path}.glb") };
+                if let Err(e) = std::fs::write(&path, r.glb.as_deref().unwrap_or(&[])) {
                     return text(format!("{report}error: cannot write {path}: {e}"), true);
                 }
-                let abs = std::fs::canonicalize(path).map(|p| p.display().to_string()).unwrap_or(path.to_string());
-                report.push_str(&format!("wrote {abs}\n"));
+                let abs = std::fs::canonicalize(&path).map(|p| p.display().to_string()).unwrap_or(path);
+                report.push_str(&format!("saved {abs}\n"));
             }
             let mut content = vec![json!({"type": "text", "text": report})];
             if let Some(png) = r.png {
@@ -115,8 +97,7 @@ pub fn serve() {
                 Ok(json!({
                     "protocolVersion": pv,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "meshora", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Meshora builds 3D models (GLB) from short scripts. Read get_reference once, then iterate with preview_model and save with build_model."
+                    "serverInfo": {"name": "meshora", "version": env!("CARGO_PKG_VERSION")}
                 }))
             }
             "ping" => Ok(json!({})),

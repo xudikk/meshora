@@ -25,6 +25,25 @@ impl Vertex {
 pub struct Tri {
     pub v: [Vertex; 3],
     pub mat: Option<usize>,
+    /// circumference (m) of a wrapped u / v coordinate, 0 = not wrapped
+    pub wrap: [f64; 2],
+}
+
+impl Tri {
+    /// Texture coordinates in tiles for a material repeating every `size` meters.
+    /// Wrapped coordinates are snapped to a whole number of repeats so they have no seam.
+    pub fn tex_uv(&self, k: usize, size: f64) -> [f64; 2] {
+        let uv = self.v[k].uv;
+        let f = |x: f64, w: f64| {
+            if w > 0.0 {
+                let n = (w / size).round().max(1.0);
+                x / w * n
+            } else {
+                x / size
+            }
+        };
+        [f(uv[0], self.wrap[0]), f(uv[1], self.wrap[1])]
+    }
 }
 
 impl Tri {
@@ -73,7 +92,7 @@ impl Mesh {
         Mesh { tris: Vec::new() }
     }
     pub fn push(&mut self, a: Vertex, b: Vertex, c: Vertex) {
-        let t = Tri { v: [a, b, c], mat: None };
+        let t = Tri { v: [a, b, c], mat: None, wrap: [0.0; 2] };
         if t.area() > 1e-14 {
             self.tris.push(t);
         }
@@ -100,7 +119,7 @@ impl Mesh {
                 if flip {
                     v.swap(1, 2);
                 }
-                Tri { v, mat: t.mat }
+                Tri { v, mat: t.mat, wrap: t.wrap }
             })
             .collect();
         Mesh { tris }
@@ -130,6 +149,7 @@ impl Mesh {
     /// Recompute box-projected UVs in current coordinates.
     pub fn reproject_uv(&mut self, grain: usize) {
         for t in self.tris.iter_mut() {
+            t.wrap = [0.0; 2];
             let fnrm = t.face_normal();
             for v in t.v.iter_mut() {
                 v.uv = box_uv(v.p, fnrm, grain);
@@ -171,8 +191,5 @@ impl Mesh {
                 v.n = -v.n;
             }
         }
-    }
-    pub fn surface_area(&self) -> f64 {
-        self.tris.iter().map(|t| t.area()).sum()
     }
 }

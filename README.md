@@ -38,9 +38,22 @@ and error messages that point to the line and suggest the fix (`unknown method '
   them as ready StandardMaterial3D, nothing to set up.
 - **Preview renderer:** software PBR renderer with soft shadows, studio lighting and mipmapped
   textures (iso / front / side / back / top views or a 4-view grid).
-- **For agents:** `meshora mcp` is an MCP server (`build_model`, `preview_model`, `check_script`,
-  `get_reference`, `list_materials`); `llms.txt` holds the full language reference.
-- Output passes the Khronos glTF validator with 0 errors and 0 warnings.
+- **For agents:** `meshora mcp` is an MCP server with just two tools: `meshora` (script in, report and
+  preview out, `save` writes the .glb) and `meshora_docs`. The short language guide lives inside the
+  tool description, so an agent can model after one call. Headless use: `meshora build - --json`
+  reads the script from stdin and prints one JSON line. `llms.txt` holds the full reference.
+- **Light output:** JPEG textures, identical maps stored once, automatic circle and rounding
+  resolution, booleans that only touch faces near the cut. Output passes the Khronos glTF validator
+  with 0 errors and 0 warnings.
+
+| Example | Size | Triangles | Build |
+|---|---|---|---|
+| Gaming chair | 1.0 MB (0.1.0: 4.9 MB) | 15 820 (23 916) | 0.7 s (2.8 s) |
+| Sofa | 0.8 MB (3.1 MB) | 11 776 | 0.4 s (1.5 s) |
+| Desk with cut holes | 0.2 MB (0.7 MB) | 3 664 (12 124) | 0.5 s (1.1 s) |
+
+An agent needs about 530 tokens (tool list plus one build) to make its first model, down from
+about 2 250 with the five tools of 0.1.0.
 
 ![Material presets](docs/images/materials.png)
 
@@ -75,12 +88,14 @@ meshora mcp                              # MCP server on stdio
 |---|---|
 | ![sofa](docs/images/sofa.png) | ![desk](docs/images/desk.png) |
 
+JPEG encoding uses the `jpeg-encoder` crate, which is based in part on the work of the Independent JPEG Group.
+
 ## Status
 
-Version 0.1, early. Known limits: UVs are box-projected (visible texture seams on spheres and
-curved parts), no general edge bevel yet (use `round:` on boxes and extrusions), booleans can add
-extra triangles around cuts. Planned: sweep along a path, loft, subdivision, cylindrical / spherical
-UV mapping, smaller textures (JPEG / KTX2), a WASM build.
+Version 0.2, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
+wrapped UVs; flat parts use world-scale box projection. Known limits: no general edge bevel yet
+(use `round:` on boxes and extrusions), heavy booleans with large spheres take close to a second.
+Planned: sweep along a path, loft, subdivision, KTX2 textures, a WASM build.
 
 ## License
 

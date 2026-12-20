@@ -17,7 +17,9 @@ one statement per line, plain function calls, clear errors with line numbers.
 - Numbers support `+ - * /` and parentheses: `h = 0.72` then `.move(0, h / 2, 0)`.
 - Lists: `[1, 2]`, points: `[[0, 0], [1, 0], [0, 1]]`. Colors: `#c4161c` or names
   (`white`, `black`, `oak`, `walnut`, ...). Comments start with `//`.
-- `set name = "chair"` names the model, `set texsize = 1024` sets texture resolution (default 512).
+- `set name = "chair"` names the model. `set quality = low | medium | high | lossless` picks texture size and
+  compression (default medium: 512 px JPEG); `set texsize = 1024` overrides the size.
+- Circle resolution (`seg`) and edge rounding segments are chosen automatically from the size; pass `seg:` to override.
 
 ## Minimal example
 

@@ -30,7 +30,6 @@ pub enum Param {
 pub struct Material {
     pub name: String,
     pub kind: Kind,
-    pub preset: String,
     /// linear RGB
     pub color: [f64; 3],
     pub color2: [f64; 3],
@@ -125,7 +124,6 @@ impl Material {
         let mut m = Material {
             name: name.to_string(),
             kind: Kind::Plain,
-            preset: name.to_string(),
             color: c("#b0b0b0"),
             color2: c("#505050"),
             rough: 0.5,
@@ -551,4 +549,44 @@ pub fn png_rgb(data: &[[u8; 3]], w: usize, h: usize) -> Vec<u8> {
         wr.write_image_data(&flat).unwrap();
     }
     out
+}
+
+pub fn jpeg_rgb(data: &[[u8; 3]], w: usize, h: usize, quality: u8, keep_color: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, quality);
+    if keep_color {
+        enc.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
+    }
+    let flat: Vec<u8> = data.iter().flat_map(|p| p.iter().copied()).collect();
+    enc.encode(&flat, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).expect("jpeg encode");
+    out
+}
+
+/// 2x box downsample of a square RGB image.
+pub fn half(data: &[[u8; 3]], n: usize) -> Vec<[u8; 3]> {
+    let s = n / 2;
+    let mut out = vec![[0u8; 3]; s * s];
+    for y in 0..s {
+        for x in 0..s {
+            let mut acc = [0u32; 3];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let p = data[(y * 2 + dy) * n + x * 2 + dx];
+                for k in 0..3 {
+                    acc[k] += p[k] as u32;
+                }
+            }
+            out[y * s + x] = [((acc[0] + 2) / 4) as u8, ((acc[1] + 2) / 4) as u8, ((acc[2] + 2) / 4) as u8];
+        }
+    }
+    out
+}
+
+/// Re-normalize an encoded normal map after filtering.
+pub fn renorm(data: &[[u8; 3]]) -> Vec<[u8; 3]> {
+    data.iter()
+        .map(|p| {
+            let v = crate::math::v3(p[0] as f64 / 127.5 - 1.0, p[1] as f64 / 127.5 - 1.0, p[2] as f64 / 127.5 - 1.0).norm();
+            [((v.x * 0.5 + 0.5) * 255.0).round() as u8, ((v.y * 0.5 + 0.5) * 255.0).round() as u8, ((v.z * 0.5 + 0.5) * 255.0).round() as u8]
+        })
+        .collect()
 }

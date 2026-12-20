@@ -170,14 +170,6 @@ impl M4 {
             m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + m[2][3],
         )
     }
-    pub fn vector(&self, p: V3) -> V3 {
-        let m = &self.m;
-        v3(
-            m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z,
-            m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z,
-            m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z,
-        )
-    }
     pub fn det3(&self) -> f64 {
         let m = &self.m;
         m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])

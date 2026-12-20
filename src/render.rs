@@ -288,9 +288,9 @@ pub fn render(scene: &Scene, cache: &mut TexCache, o: &Opts) -> Image {
                 hi = hi.max(*q);
             }
             let uv = [
-                [t.v[0].uv[0] / tile, t.v[0].uv[1] / tile],
-                [t.v[1].uv[0] / tile, t.v[1].uv[1] / tile],
-                [t.v[2].uv[0] / tile, t.v[2].uv[1] / tile],
+                t.tex_uv(0, tile),
+                t.tex_uv(1, tile),
+                t.tex_uv(2, tile),
             ];
             // tangent frame from uv derivatives (T = dP/du, B = -dP/dv)
             let e1 = p[1] - p[0];

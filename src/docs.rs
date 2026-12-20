@@ -19,3 +19,8 @@ pub fn reference() -> String {
     s.push_str(include_str!("../docs/reference_tail.md"));
     s
 }
+
+/// One-screen summary, small enough to live inside an MCP tool description.
+pub fn cheatsheet() -> &'static str {
+    include_str!("../docs/cheatsheet.md")
+}
