@@ -3,6 +3,7 @@ name = "meshora"
 version = "0.1.0"
 edition = "2024"
 authors = ["Xudoyberdi Egamberdiyev <xudikk.1@gmail.com>"]
+license = "MIT OR Apache-2.0"
 description = "3D modeling engine for AI agents: short scripts to textured GLB models with PBR materials"
 repository = "https://github.com/xudikk/meshora"
 keywords = ["3d", "gltf", "modeling", "procedural", "mcp"]

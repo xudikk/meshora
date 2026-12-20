@@ -84,10 +84,12 @@ UV mapping, smaller textures (JPEG / KTX2), a WASM build.
 
 ## License
 
-Not chosen yet.
+Free for any use, including commercial: dual-licensed under either of
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Models you create with Meshora are entirely yours.
 
 ---
 
 **O'zbekcha qisqacha:** Meshora AI agentlar uchun 3D modellash dvigateli. Qisqa skript yozasiz,
 Godot'ga to'g'ridan-to'g'ri tushadigan teksturali GLB model va PNG ko'rinish olasiz.
-Muallif: Xudoyberdi Egamberdiyev.
+Hamma uchun ochiq, tijoratda ham bepul ishlatish mumkin (MIT yoki Apache-2.0). Muallif: Xudoyberdi Egamberdiyev.
