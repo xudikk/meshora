@@ -1,15 +1,29 @@
-// Three-seat sofa - Meshora
+// Three-seat sofa at common retail size: 2.10 x 0.84 x 0.92 m, seat 0.45 m high,
+// arms 0.62 m, loose seat and back cushions, tapered oak legs.
 set name = "sofa"
-cloth  = fabric(color: #2b3040, color2: #343a4c)
-accent = fabric(color: #b0177a, color2: #c42189, detail: 60)
-wood   = wood(color: walnut, color2: #2c1b10)
+cloth  = fabric(color: #5d6670, rough: 0.9)
+dark   = fabric(color: #4a525b, rough: 0.92)
+rust   = fabric(color: #a4532f, rough: 0.9)
+ochre  = fabric(color: #c39236, rough: 0.9)
+oak    = wood(color: #8a6440)
+felt   = rubber(color: #2a2a2a)
 
-frame  = box(2.1, 0.24, 0.86, round: 0.05).move(0, 0.27, 0).mat(cloth)
-arm    = box(0.2, 0.42, 0.9, round: 0.09).move(0.95, 0.36, 0.01).mat(cloth).mirror(x)
-backr  = box(1.72, 0.5, 0.22, round: 0.08).move(0, 0.55, -0.33).mat(cloth)
-seat   = cushion(0.56, 0.16, 0.64, soft: 0.3).move(-0.575, 0.465, 0.08).mat(cloth).array(3, 0.575, 0, 0)
-backc  = cushion(0.55, 0.44, 0.17, soft: 0.4).move(-0.575, 0.74, -0.2).rotate(-8, 0, 0).mat(cloth).array(3, 0.575, 0, 0)
-pillow = cushion(0.4, 0.38, 0.14, soft: 0.6).rotate(-14, 0, 8).move(-0.62, 0.72, -0.06).mat(accent)
-pillow2 = cushion(0.4, 0.38, 0.14, soft: 0.6).rotate(-14, 0, -8).move(0.62, 0.72, -0.06).mat(accent)
-leg    = cylinder(0.022, 0.15, top: 0.03, seg: 16).move(0.92, 0.075, 0.33).mat(wood).grain(y).mirror(x).mirror(z)
-export frame, arm, backr, seat, backc, pillow, pillow2, leg
+// frame: base box and track arms with piping along their tops
+frame  = box(2.1, 0.22, 0.92, round: 0.03).move(0, 0.26, 0).mat(dark)
+arm    = box(0.17, 0.46, 0.92, round: 0.06).wrinkle(1.5mm, 12cm).move(0.965, 0.39, 0).mat(cloth).mirror(x)
+backr  = box(1.76, 0.42, 0.2, round: 0.05).move(0, 0.57, -0.36).mat(dark)
+
+// three loose seat cushions with a sag and front piping, three back cushions leaning back
+seatc  = cushion(0.58, 0.17, 0.62, soft: 0.25).wrinkle(3mm, 9cm).bend(-4, along: x, toward: y).move(-0.59, 0.455, 0.1).mat(cloth)
+seatc  = seatc + cushion(0.58, 0.17, 0.62, soft: 0.25).wrinkle(3mm, 9cm, seed: 2).move(0, 0.455, 0.1).mat(cloth) + cushion(0.58, 0.17, 0.62, soft: 0.25).wrinkle(3mm, 9cm, seed: 3).move(0.59, 0.455, 0.1).mat(cloth)
+backc  = cushion(0.58, 0.42, 0.2, soft: 0.4).wrinkle(4mm, 10cm).rotate(-12, 0, 0).move(-0.59, 0.69, -0.22).mat(cloth)
+backc  = backc + cushion(0.58, 0.42, 0.2, soft: 0.4).wrinkle(4mm, 10cm, seed: 5).rotate(-12, 0, 0).move(0, 0.69, -0.22).mat(cloth) + cushion(0.58, 0.42, 0.2, soft: 0.4).wrinkle(4mm, 10cm, seed: 6).rotate(-12, 0, 0).move(0.59, 0.69, -0.22).mat(cloth)
+
+// throw pillows in muted colours, pinched and tilted
+pillow  = cushion(0.45, 0.45, 0.14, soft: 0.42).wrinkle(5mm, 8cm).taper(0.92, along: y).rotate(-16, 18, 7).move(-0.7, 0.75, -0.05).mat(rust)
+pillow2 = cushion(0.45, 0.45, 0.14, soft: 0.42).wrinkle(5mm, 8cm, seed: 9).rotate(-14, -15, -9).move(0.68, 0.74, -0.06).mat(ochre)
+
+// tapered oak legs with felt pads
+leg    = cylinder(0.022, 0.13, top: 0.015).rotate(180, 0, 0).move(0.95, 0.085, 0.38).mat(oak).grain(y).mirror(x).mirror(z)
+pad    = cylinder(0.016, 0.006).move(0.95, 0.018, 0.38).mat(felt).mirror(x).mirror(z)
+export frame, arm, backr, seatc, backc, pillow, pillow2, leg, pad

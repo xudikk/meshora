@@ -159,8 +159,10 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             };
             // vertices (dedup)
             let tile = if m.has_texture() { m.size } else { 1.0 };
-            let mut map: HashMap<[i64; 8], u32> = HashMap::new();
+            let mut map: HashMap<[i64; 9], u32> = HashMap::new();
             let (mut pos, mut nor, mut uvs, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
+            let mut cols: Vec<u8> = Vec::new();
+            let mut dirty = false;
             let (mut plo, mut phi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
             let mut tan_acc: Vec<(V3, V3)> = Vec::new();
             for t in &tris {
@@ -187,6 +189,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         (v.n.z * 1e3).round() as i64,
                         if m.has_texture() { (uv[0] * 1e4).round() as i64 } else { 0 },
                         if m.has_texture() { (uv[1] * 1e4).round() as i64 } else { 0 },
+                        (v.ao * 255.0).round() as i64,
                     ];
                     let id = *map.entry(key).or_insert_with(|| {
                         let p = [v.p.x as f32, v.p.y as f32, v.p.z as f32];
@@ -197,6 +200,11 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         pos.extend_from_slice(&p);
                         nor.extend_from_slice(&[v.n.x as f32, v.n.y as f32, v.n.z as f32]);
                         uvs.extend_from_slice(&[uv[0] as f32, uv[1] as f32]);
+                        let c = (v.ao.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        if c < 254 {
+                            dirty = true;
+                        }
+                        cols.extend_from_slice(&[c, c, c, 255]);
                         tan_acc.push((V3::ZERO, V3::ZERO));
                         (pos.len() / 3 - 1) as u32
                     });
@@ -233,6 +241,11 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             accessors.push(json!({"bufferView": bi, "componentType": ctype, "count": idx.len(), "type": "SCALAR"}));
             let ai = accessors.len() - 1;
             let mut attrs = json!({"POSITION": ap, "NORMAL": an});
+            if dirty {
+                let bc = bin.push(&cols, Some(34962));
+                accessors.push(json!({"bufferView": bc, "componentType": 5121, "normalized": true, "count": nv, "type": "VEC4"}));
+                attrs["COLOR_0"] = json!(accessors.len() - 1);
+            }
             if m.has_texture() {
                 attrs["TEXCOORD_0"] = json!(au);
                 let mut tans: Vec<f32> = Vec::with_capacity(nv * 4);
@@ -471,5 +484,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, warnings: vec![] })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, warnings: vec![] })
 }

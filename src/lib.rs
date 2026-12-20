@@ -6,6 +6,7 @@
 //! assert!(out.ok);
 //! assert!(out.glb.unwrap().starts_with(b"glTF"));
 //! ```
+pub mod bake;
 pub mod cli;
 pub mod csg;
 pub mod docs;
@@ -17,6 +18,7 @@ pub mod mcp;
 pub mod mesh;
 pub mod noise;
 pub mod par;
+pub mod photo;
 pub mod prim;
 pub mod render;
 pub mod sweep;
@@ -69,7 +71,7 @@ pub fn build(src: &str, o: BuildOpts) -> BuildResult {
 
 fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     let t0 = Clock::start();
-    let scene = match lang::run(src) {
+    let mut scene = match lang::run(src) {
         Ok(s) => s,
         Err(e) => {
             return BuildResult {
@@ -81,6 +83,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
             }
         }
     };
+    bake::bake(&mut scene.nodes, &scene.materials, scene.dirt);
     let mut cache = glb::TexCache::default();
     let mut report = String::new();
     let mut glb_bytes = None;

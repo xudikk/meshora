@@ -1,23 +1,61 @@
-// Neon shop: gaming PC case 0.24 x 0.5 x 0.46 m with glass side and RGB fans
+// Mid-tower gaming PC, 0.23 x 0.47 x 0.45 m (a common size): steel chassis, mesh front,
+// tempered-glass side, three 120 mm ARGB intake fans, tower cooler, GPU, RAM, PSU shroud.
 set name = "pc_case"
-black = metal(color: #121214, rough: 0.5, detail: 0.2)
-glassm = glass(#9fb4c0, opacity: 0.25)
-fanf  = plastic(color: #1a1a1c, rough: 0.5)
-pink  = neon(#ff2bd6, glow: 6)
-cyan  = neon(#21e6ff, glow: 5)
-gpu   = metal(color: #2a2a2e, rough: 0.4, detail: 0.6)
-pcb   = plastic(color: #0d1a12, rough: 0.6)
-mesh  = fabric(color: #222224, color2: #1a1a1c, detail: 40)
-shell = box(0.24, 0.5, 0.46, round: 0.01).move(0, 0.27, 0)
-open  = box(0.2, 0.44, 0.42).move(0.04, 0.27, 0)
-shell = (shell - open).mat(black)
-side  = box(0.004, 0.44, 0.42).move(0.118, 0.27, 0).mat(glassm)
-front = box(0.2, 0.46, 0.006).move(0.0, 0.27, 0.229).mat(mesh)
-ringf = torus(0.052, 0.006).rotate(90, 0, 0).move(0, 0.13, 0.235).mat(pink).array(3, 0, 0.13, 0)
-fan   = cylinder(0.055, 0.02).rotate(90, 0, 0).move(0, 0.13, 0.21).mat(fanf).array(3, 0, 0.13, 0)
-board = box(0.01, 0.34, 0.3).move(-0.1, 0.31, -0.03).mat(pcb)
-card  = box(0.04, 0.12, 0.28, round: 4mm).move(-0.07, 0.2, 0.0).mat(gpu)
-gpul  = box(0.002, 0.008, 0.24).move(-0.049, 0.235, 0.0).mat(cyan)
-ram   = box(0.008, 0.035, 0.13).move(-0.09, 0.42, -0.02).mat(pink).array(2, 0.012, 0, 0)
-feet  = box(0.03, 0.02, 0.06).move(0.09, 0.01, 0.17).mat(rubber()).mirror(x).mirror(z)
-export shell, side, front, ringf, fan, board, card, gpul, ram, feet
+steel  = metal(color: #141416, rough: 0.5)
+meshm  = fabric(color: #0e0e10, rough: 0.8, opacity: 0.7)
+glassm = glass(#e3eaee, opacity: 0.06)
+pcb    = plastic(color: #121a16, rough: 0.7)
+plast  = plastic(color: #18181a, rough: 0.5)
+grey   = metal(color: #4a4d52, rough: 0.35)
+alu    = metal(color: #c3c6ca, rough: 0.3)
+copper = metal(color: #c07a4a, rough: 0.3)
+rubber = rubber(color: #1a1a1a)
+pink   = neon(#ff2bd6, glow: 4)
+cyan   = neon(#22e3ff, glow: 4)
+white  = plastic(color: #2a2a2e, rough: 0.4)
+strip  = neon(#ffffff, glow: 2)
+
+// chassis: shell open on the glass side, mesh front and top, rubber feet
+outer  = box(0.23, 0.47, 0.45, round: 0.006).move(0, 0.255, 0)
+cavity = box(0.22, 0.45, 0.43).move(0.02, 0.255, 0)
+shell  = (outer - cavity).mat(steel)
+front  = box(0.2, 0.44, 0.006).move(0, 0.255, 0.226).mat(meshm)
+topm   = box(0.17, 0.004, 0.3).move(-0.01, 0.491, -0.03).mat(meshm)
+feet   = box(0.03, 0.02, 0.4, round: 0.006).move(0.085, 0.01, 0).mat(rubber).mirror(x)
+glassp = box(0.004, 0.46, 0.44).move(0.117, 0.255, 0).mat(glassm)
+border = (box(0.002, 0.46, 0.44) - box(0.01, 0.43, 0.41)).move(0.1195, 0.255, 0).mat(plast)
+screws = cylinder(0.006, 0.006).rotate(0, 0, 90).move(0.122, 0.47, 0.2).mat(alu).mirror(z).array(2, 0, -0.43, 0)
+power  = cylinder(0.008, 0.003).move(0.05, 0.4915, 0.19).mat(alu)
+usb    = box(0.013, 0.003, 0.006).move(0.02, 0.4915, 0.19).mat(plast).array(2, -0.022, 0, 0)
+
+// fans: square frame, glowing ring, hub and seven swept blades
+fanframe = (box(0.12, 0.12, 0.025, round: 0.008) - cylinder(0.057, 0.1).rotate(90, 0, 0)).mat(plast)
+ring     = torus(0.056, 0.0025).rotate(90, 0, 0).move(0, 0, 0.012).mat(pink)
+hub      = cylinder(0.02, 0.022).rotate(90, 0, 0).mat(plast)
+blade    = box(0.036, 0.002, 0.016).rotate(0, 0, 0).rotate(28, 0, 0).move(0.038, 0, 0).radial(7, axis: z).mat(white)
+fan      = fanframe + ring + hub + blade
+fans     = fan.rotate(0, 0, 0).move(0, 0.125, 0.205).array(3, 0, 0.13, 0)
+rearfan  = (fanframe + torus(0.056, 0.0025).rotate(90, 0, 0).move(0, 0, -0.012).mat(cyan) + hub + blade).move(0, 0.38, -0.205)
+
+// motherboard against the far wall, with VRM heatsinks
+board  = box(0.004, 0.305, 0.244).move(-0.086, 0.31, -0.06).mat(pcb)
+vrm    = box(0.02, 0.06, 0.02, round: 0.003).move(-0.074, 0.43, -0.09).mat(grey) + box(0.02, 0.02, 0.08, round: 0.003).move(-0.074, 0.455, -0.03).mat(grey)
+ram    = box(0.008, 0.035, 0.133).move(-0.076, 0.36, 0.035).mat(grey).array(4, 0.011, 0, 0)
+ramled = box(0.008, 0.006, 0.133).move(-0.076, 0.38, 0.035).mat(cyan).array(4, 0.011, 0, 0)
+
+// tower cooler: fin stack, copper heat pipes, a fan on its front
+fins   = box(0.1, 0.0012, 0.05).move(-0.03, 0.29, -0.04).mat(alu).array(46, 0, 0.0026, 0)
+pipes  = rod([-0.084, 0.32, -0.05], [-0.02, 0.32, -0.05], 0.003).array(4, 0, 0, 0.007).mat(copper)
+cfan   = (fanframe + hub + blade + torus(0.056, 0.0025).rotate(90, 0, 0).move(0, 0, 0.012).mat(cyan)).rotate(0, 0, 0).scale(1, 1, 1).rotate(0, 0, 0).move(-0.035, 0.35, -0.0).scale(1, 1, 1)
+cfan   = cfan.rotate(0, 0, 0)
+
+// graphics card: shroud, backplate, three fans facing down, RGB edge
+gpu    = box(0.045, 0.12, 0.3, round: 0.004).move(-0.058, 0.21, 0.02).mat(grey)
+gplate = box(0.003, 0.118, 0.298).move(-0.082, 0.21, 0.02).mat(steel)
+gfans  = (cylinder(0.042, 0.002).rotate(0, 0, 90).move(-0.035, 0.21, -0.075).array(3, 0, 0, 0.095)).mat(plast) + torus(0.043, 0.003).rotate(0, 0, 90).move(-0.034, 0.21, -0.075).array(3, 0, 0, 0.095).mat(alu)
+gedge  = box(0.002, 0.008, 0.26).move(-0.035, 0.268, 0.02).mat(pink)
+
+// PSU shroud with a cable cut-out
+shroud = (box(0.22, 0.12, 0.43) - box(0.05, 0.04, 0.1).move(-0.1, 0.03, 0.1)).move(0.0, 0.07, 0.0).mat(steel)
+light  = box(0.004, 0.004, 0.4).move(0.1, 0.475, 0).mat(strip)
+export light, shell, front, topm, feet, glassp, border, screws, power, usb, fans, rearfan, board, vrm, ram, ramled, fins, pipes, cfan, gpu, gplate, gfans, gedge, shroud

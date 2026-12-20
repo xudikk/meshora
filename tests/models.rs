@@ -77,6 +77,16 @@ fn cushions_and_deformers() {
 }
 
 #[test]
+fn dirt_is_baked_into_vertex_colours() {
+    let src = "a = box(1, 0.1, 1).mat(plastic())\nb = box(0.2, 0.5, 0.2).move(0, 0.3, 0).mat(plastic())\nexport a, b";
+    let r = build(src, BuildOpts::default());
+    let glb = r.glb.expect("glb");
+    assert!(glb.windows(7).any(|w| w == b"COLOR_0"), "dirt should export COLOR_0");
+    let clean = build(&format!("set dirt = 0\n{src}"), BuildOpts::default()).glb.unwrap();
+    assert!(!clean.windows(7).any(|w| w == b"COLOR_0"));
+}
+
+#[test]
 fn errors_point_to_the_fix() {
     assert!(err("a = boks(1, 1, 1)").contains("Did you mean 'box'"));
     assert!(err("a = box(1, 1, 1).mov(0, 1, 0)").contains("Did you mean 'move'"));

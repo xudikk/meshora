@@ -6,17 +6,20 @@ pub struct Vertex {
     pub p: V3,
     pub n: V3,
     pub uv: [f64; 2],
+    /// baked dirt / ambient occlusion, multiplies the base colour (1 = clean)
+    pub ao: f32,
 }
 
 impl Vertex {
     pub fn new(p: V3, n: V3) -> Vertex {
-        Vertex { p, n, uv: [0.0, 0.0] }
+        Vertex { p, n, uv: [0.0, 0.0], ao: 1.0 }
     }
     pub fn lerp(&self, o: &Vertex, t: f64) -> Vertex {
         Vertex {
             p: self.p.lerp(o.p, t),
             n: self.n.lerp(o.n, t).norm(),
             uv: [self.uv[0] + (o.uv[0] - self.uv[0]) * t, self.uv[1] + (o.uv[1] - self.uv[1]) * t],
+            ao: self.ao + (o.ao - self.ao) * t as f32,
         }
     }
 }

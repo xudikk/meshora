@@ -1,42 +1,57 @@
-// Gaming chair (UPG store) - Meshora
+// Racing-style gaming chair, sized like common retail models:
+// 1.30 m tall at the lowest seat setting, 0.68 m five-star base, seat 0.54 x 0.52 m at 0.50 m.
 set name = "gaming_chair"
-black  = leather(color: #141416, rough: 0.36)
-red    = leather(color: #c4161c, rough: 0.32)
-alu    = metal(color: #d0d2d5, rough: 0.22)
-plast  = plastic(color: #121214, rough: 0.5)
-rubber = rubber()
+black  = leather(color: #121214, rough: 0.38)
+red    = leather(color: #b3141b, rough: 0.34)
+nylon  = plastic(color: #151517, rough: 0.55)
+alu    = metal(color: #c9ccd0, rough: 0.28)
+chromy = chrome()
+rubber = rubber(color: #1a1a1a)
+steel  = metal(color: #1b1b1d, rough: 0.45)
 
-// --- base: five-star legs that narrow toward the casters
-leg    = box(0.30, 0.04, 0.06, round: 0.012).taper(0.6, along: x).move(0.17, 0.085, 0).rotate(0, 0, 4).mat(alu)
-caster = cylinder(0.028, 0.024, round: 6mm).rotate(90, 0, 0).move(0.31, 0.03, 0).mat(rubber)
-fork   = box(0.032, 0.05, 0.036, round: 0.008).move(0.31, 0.062, 0).mat(plast)
-base   = (leg + caster + fork).radial(5)
-hub    = cylinder(0.055, 0.06, top: 0.04).move(0, 0.1, 0).mat(alu)
-gas    = cylinder(0.026, 0.18).move(0, 0.22, 0).mat(alu)
-cover  = cylinder(0.04, 0.12, top: 0.034).move(0, 0.17, 0).mat(plast)
-mech   = box(0.26, 0.05, 0.26, round: 0.012).move(0, 0.33, 0).mat(plast)
+// --- base: five aluminium legs that narrow toward double-wheel casters
+leg    = box(0.29, 0.045, 0.06, round: 0.012).taper(0.55, along: x).move(0.17, 0.09, 0).rotate(0, 0, 5).mat(alu)
+cap    = box(0.045, 0.02, 0.05, round: 0.008).move(0.3, 0.075, 0).mat(nylon)
+wheel  = cylinder(0.025, 0.012, round: 3mm).rotate(90, 0, 0).move(0.315, 0.026, 0.013).mat(rubber).mirror(z)
+hood   = cylinder(0.027, 0.03, seg: 24).rotate(90, 0, 0).move(0.315, 0.034, 0).scale(1, 1, 1).mat(nylon)
+stem   = cylinder(0.006, 0.03).move(0.305, 0.065, 0).mat(chromy)
+base   = (leg + cap + wheel + hood + stem).radial(5)
+hub    = cylinder(0.06, 0.07, top: 0.045, round: 0).move(0, 0.1, 0).mat(alu)
+gas    = cylinder(0.025, 0.2).move(0, 0.24, 0).mat(chromy)
+cover  = tube(0.036, 0.13, 0.004).move(0, 0.2, 0).mat(nylon)
+ridges = torus(0.037, 0.0035).move(0, 0.15, 0).mat(nylon).array(6, 0, 0.018, 0)
+mech   = box(0.26, 0.055, 0.28, round: 0.01).move(0, 0.36, 0.01).mat(steel)
+lever  = rod([0.12, 0.36, 0.08], [0.3, 0.35, 0.14], 0.006).mat(chromy)
+knob   = cushion(0.035, 0.022, 0.05, soft: 0.6).move(0.305, 0.35, 0.145).mat(nylon)
+bracket = beam([0.2, 0.37, -0.08], [0.24, 0.46, -0.27], 0.035).mat(steel).mirror(x)
 
-// --- seat: padded black base, red centre stripe, raised red side rolls
-seatpad = cushion(0.5, 0.11, 0.52, soft: 0.3).move(0, 0.41, 0.02).mat(black)
-stripe  = cushion(0.1, 0.03, 0.46, soft: 0.4).move(0, 0.463, 0.03).mat(red)
-roll    = cushion(0.11, 0.12, 0.54, soft: 0.55).bend(-14, along: z, toward: y).move(0.215, 0.45, 0.02).mat(red).mirror(x)
-seat    = seatpad + stripe + roll
+// --- seat: padded base with a red centre panel, raised red side bolsters and piping
+seatpad = cushion(0.48, 0.1, 0.5, soft: 0.28).wrinkle(2mm, 7cm).move(0, 0.43, 0.02).mat(black)
+centre  = cushion(0.16, 0.028, 0.44, soft: 0.45).move(0, 0.478, 0.035).mat(red)
+roll    = cushion(0.1, 0.12, 0.52, soft: 0.5).bend(-12, along: z, toward: y).move(0.215, 0.465, 0.02).mat(red).mirror(x)
+seampath = rect(0.42, 0.46, round: 0.06)
+piping  = sweep(circle(0.004), seampath, closed: 1).rotate(90, 0, 0).move(0, 0.468, 0.02).mat(red)
+seat    = seatpad + centre + roll + piping
 
-// --- backrest: racing shell with shoulder wings, a neck and a crown, curved around the sitter
-outline = [[-0.25, 0], [0.25, 0], [0.27, 0.4], [0.29, 0.6], [0.2, 0.7], [0.15, 0.74], [0.15, 0.8], [0.18, 0.83], [0.18, 0.95], [0.15, 0.98], [-0.15, 0.98], [-0.18, 0.95], [-0.18, 0.83], [-0.15, 0.8], [-0.15, 0.74], [-0.2, 0.7], [-0.29, 0.6], [-0.27, 0.4]]
-slot    = box(0.05, 0.08, 0.3, round: 0.01).move(0.085, 0.77, 0).mirror(x)
-shell   = (extrude(outline, 0.1, round: 0.035) - slot).mat(black)
-wing    = extrude([[0.16, 0.04], [0.26, 0.04], [0.28, 0.4], [0.3, 0.6], [0.22, 0.68], [0.18, 0.6], [0.2, 0.4]], 0.07, round: 0.025).move(0, 0, 0.05).mat(red).mirror(x)
-stripes = extrude(rect(0.035, 0.56, round: 0.012), 0.012, round: 0.005).move(0.09, 0.36, 0.056).mat(red).mirror(x)
-head    = cushion(0.26, 0.11, 0.08, soft: 0.45).move(0, 0.88, 0.085).mat(black)
-lumbar  = cushion(0.32, 0.14, 0.1, soft: 0.45).move(0, 0.28, 0.1).mat(black)
-back    = (shell + wing + stripes).bend(22, along: x, toward: z) + head + lumbar
-back    = back.rotate(-12, 0, 0).move(0, 0.43, -0.25)
+// --- backrest: racing shell with shoulder wings, neck, crown and harness slots
+outline = [[-0.24, 0], [0.24, 0], [0.26, 0.36], [0.28, 0.54], [0.19, 0.63], [0.14, 0.66], [0.14, 0.72], [0.17, 0.745], [0.17, 0.85], [0.14, 0.875], [-0.14, 0.875], [-0.17, 0.85], [-0.17, 0.745], [-0.14, 0.72], [-0.14, 0.66], [-0.19, 0.63], [-0.28, 0.54], [-0.26, 0.36]]
+slot    = box(0.045, 0.075, 0.3, round: 0.012).move(0.08, 0.69, 0).mirror(x)
+shell   = (extrude(outline, 0.12, round: 0.04) - slot).mat(black)
+backcover = extrude(outline, 0.02, round: 0.008).scale(0.97, 0.98, 1).move(0, 0.008, -0.066).mat(nylon)
+wing    = extrude([[0.15, 0.04], [0.25, 0.04], [0.27, 0.36], [0.29, 0.54], [0.21, 0.61], [0.17, 0.54], [0.19, 0.36]], 0.07, round: 0.028).move(0, 0, 0.06).mat(red).mirror(x)
+stripes = extrude(rect(0.03, 0.5, round: 0.012), 0.012, round: 0.005).move(0.085, 0.33, 0.065).mat(red).mirror(x)
+edge    = sweep(circle(0.0045), outline, closed: 1).move(0, 0, 0.035).mat(red)
+head    = cushion(0.25, 0.1, 0.075, soft: 0.5).move(0, 0.79, 0.095).mat(black)
+lumbar  = cushion(0.32, 0.14, 0.1, soft: 0.5).wrinkle(2mm, 5cm).move(0, 0.26, 0.11).mat(black)
+back    = (shell + backcover + wing + stripes + edge).bend(20, along: x, toward: z) + head + lumbar
+back    = back.rotate(-11, 0, 0).move(0, 0.46, -0.26)
 
-// --- 4D armrests with padded tops
-post = box(0.04, 0.22, 0.06, round: 0.01).move(0.3, 0.5, 0.0).mat(plast)
-pad  = cushion(0.09, 0.035, 0.27, soft: 0.4).move(0.3, 0.625, 0.03).mat(black)
-bar  = box(0.05, 0.02, 0.3, round: 0.005).move(0.27, 0.37, 0.0).mat(plast)
-arms = (post + pad + bar).mirror(x)
+// --- 4D armrests: post with a cover, padded top
+arm_post  = box(0.045, 0.2, 0.065, round: 0.01).move(0.295, 0.5, 0.0).mat(nylon)
+arm_inner = box(0.03, 0.08, 0.05, round: 0.006).move(0.295, 0.62, 0.0).mat(steel)
+arm_pad   = cushion(0.095, 0.035, 0.27, soft: 0.35).move(0.295, 0.675, 0.03).mat(nylon)
+arm_btn   = cylinder(0.008, 0.012).rotate(0, 0, 90).move(0.32, 0.55, 0.02).mat(chromy)
+arm_bar   = box(0.05, 0.02, 0.3, round: 0.005).move(0.26, 0.37, 0.0).mat(steel)
+arms      = (arm_post + arm_inner + arm_pad + arm_btn + arm_bar).mirror(x)
 
-export base, hub, gas, cover, mech, seat, back, arms
+export base, hub, gas, cover, ridges, mech, lever, knob, bracket, seat, back, arms

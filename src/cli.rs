@@ -21,6 +21,7 @@ usage:
   meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid]
   meshora docs [--short]                   language reference (--short: one-screen cheat sheet)
   meshora materials                        material presets
+  meshora textures                         where the photo texture library is and which sets it has
   meshora mcp                              run as an MCP server on stdio",
         env!("CARGO_PKG_VERSION")
     );
@@ -87,6 +88,16 @@ pub fn run(args: Vec<String>) {
             for (n, d) in material::PRESETS {
                 sayln!("{n:10} {d}");
             }
+        }
+        "textures" => {
+            let found = crate::photo::available();
+            sayln!("photo texture library: {}", if found.is_empty() { "not found (procedural patterns are used)".to_string() } else { found.join(", ") });
+            sayln!("searched:");
+            for d in crate::photo::dirs() {
+                let ok = d.join("manifest.json").exists();
+                sayln!("  {} {}", if ok { "*" } else { " " }, d.display());
+            }
+            sayln!("get it: python tools/fetch_textures.py ~/.meshora/textures  (CC0 scans from ambientCG)");
         }
         "mcp" => mcp::serve(),
         "check" => {

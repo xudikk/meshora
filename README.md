@@ -138,6 +138,10 @@ Free for any use, including commercial: dual-licensed under either of
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 Models you create with Meshora are entirely yours.
 
+The photo textures in `textures/` are CC0 scans from [ambientCG](https://ambientcg.com)
+(public domain, see [textures/CREDITS.md](textures/CREDITS.md)). Models also get baked dirt in
+creases and near the floor, exported as vertex colour; `set dirt = 0` turns it off.
+
 ---
 
 **O'zbekcha qisqacha:** Meshora AI agentlar uchun 3D modellash dvigateli. Qisqa skript yozasiz,

@@ -2,9 +2,9 @@ Meshora script -> textured .glb (Godot, three.js, Blender). Meters, Y up, front 
 name = expr | export a, b | set quality = low|medium|high | comments: //
 Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2) cone(r,h) tube(r,h,thick) torus(r,thick) capsule(r,h) cushion(w,h,d, soft:0.35) plane(w,d) wedge(w,h,d) prism(sides,r,h) extrude(points,depth, round:r) lathe([[r,y],...]) beam(from,to,size) rod(from,to,r) sweep(profile, path, twist:deg) loft([sections],[heights])
 Points: rect(w,h, round:r) circle(r) ngon(n,r) arc(r,from,to) spline(pts) bezier(p0,p1,p2,p3) or [[x,y(,z)],...]
-Methods: .move(x,y,z) .rotate(x,y,z) degrees .scale(s) .mirror(x) adds a mirrored copy .flip(x) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .bend(deg, along:y, toward:z) .taper(s) .subdivide(1) .ground() .center()
+Methods: .move(x,y,z) .rotate(x,y,z) degrees .scale(s) .mirror(x) adds a mirrored copy .flip(x) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .bend(deg, along:y, toward:z) .taper(s) .wrinkle(3mm) .subdivide(1) .ground() .center()
 Combine: a + b | cut: a - b | overlap: a & b | true union: union(a,b)
-Materials: wood leather fabric metal chrome plastic rubber concrete marble brick tiles glass neon plain; first argument is the color, options rough metal size detail glow opacity. Units: 5cm, 12mm.
+Materials: wood leather fabric metal chrome plastic rubber concrete marble brick tiles glass neon plain; first argument is the color, options rough metal size detail glow opacity photo. Real photo scans are used when available. Units: 5cm, 12mm.
 Example:
 oak = wood(#b98a58)
 top = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
@@ -101,6 +101,7 @@ export top, legs
 - `.grain(axis)`: texture direction: make wood grain / brushing run along x, y or z
 - `.bend(angle, along: y, toward: z)`: curve the shape: points spread along one axis bend toward another (curved backrests, wrap-around wings, arches)
 - `.taper(scale, along: y)`: narrow (or widen) the shape toward the + end of an axis: scale is the size there relative to the - end
+- `.wrinkle(depth: 3mm, size: 8cm, seed: 1)`: soft, uneven surface: dents and folds for cushions, mattresses, bags, cloth (works on dense shapes like cushion)
 - `.smooth(angle: 30) / .flat()`: recompute normals: smooth below angle, hard above
 - `.cut(b) .join(b) .keep(b)`: boolean difference / union / intersection
 - `.subdivide(levels: 1)`: smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes
@@ -130,7 +131,25 @@ Call a preset like a function: `oak = wood(color: #b98a58, rough: 0.5)`. The fir
 
 All presets accept: `color`, `color2`, `rough` (0..1), `metal` (0..1), `size` (meters per
 texture repeat), `bump` (normal-map strength), `opacity` (0..1), `glow` (emission strength),
-`detail` (pattern density: rings, pebbles, threads, rows), `planks` (wood boards per repeat), `seed`.
+`detail` (pattern density: rings, pebbles, threads, rows), `planks` (wood boards per repeat), `seed`,
+`photo` (a photo set name, or 0 for the procedural pattern).
+
+## Photo textures and dirt
+
+When a texture library is present, `leather`, `fabric`, `wood`, brushed `metal`, `concrete`,
+`marble`, `brick`, `tiles` and `rubber` use real CC0 photo scans (ambientCG) instead of the
+procedural pattern. A colour you give tints the scan and keeps its grain; `rough` re-centres its
+roughness; `bump` scales its normal map; `size` overrides the metres one tile covers. Pick a set
+with `photo: "planks"` (sets: leather, fabric, wood, planks, metal, painted, concrete, marble,
+brick, tiles, plastic, rubber) or turn it off with `photo: 0`. The library is the `textures/`
+folder of the repository (`python tools/fetch_textures.py` downloads it); Meshora looks in
+`$MESHORA_TEXTURES`, `./textures`, next to the program and in `~/.meshora/textures`.
+`meshora textures` shows what it found. Without a library the procedural patterns are used.
+
+Every model also gets baked dirt: creases, joints and the area near the floor darken a little,
+the way real objects do. It is stored as vertex colour (glTF `COLOR_0`), so Godot, three.js and
+Blender show it. `set dirt = 0` turns it off, `set dirt = 1` doubles it (default 0.6).
+`.wrinkle(depth, size)` adds soft folds and dents to cushions and cloth.
 
 Textured materials export three tileable maps per material (base color, occlusion-roughness-
 metallic, normal map; JPEG by default, identical maps stored once) following glTF PBR, so Godot imports them as a StandardMaterial3D with
@@ -148,6 +167,6 @@ no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` ab
 ## Examples
 
 Ready scripts to copy and change: furniture (gaming chair, sofa, desk, table, bookshelf, bed,
-floor lamp), weapons (sword, axe, shield), buildings (house, watchtower, street lantern), props
+floor lamp), shop fittings (PC case, drinks fridge, display table, glass rack), weapons (sword, axe, shield), buildings (house, watchtower, street lantern), props
 (barrel and crate) and a material sheet: https://github.com/xudikk/meshora/tree/main/examples
 Gallery with 3D previews: https://xudikk.github.io/meshora/

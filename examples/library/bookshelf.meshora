@@ -1,15 +1,39 @@
-// Bookshelf with books - furniture
+// Classic flat-pack bookcase, 0.80 x 2.02 x 0.28 m: 16 mm oak-veneer panels,
+// recessed back, kick plate, five shelves on pins, books of mixed sizes, a plant.
 set name = "bookshelf"
-oak   = wood(color: #a77a4a, color2: #5e3e22)
-cover = leather(color: #2c4a6e, rough: 0.6)
-red   = leather(color: #8a2a24, rough: 0.6)
-green = fabric(color: #3c5a3a, color2: #344f32)
+oak    = wood(color: #c49a6c, rough: 0.55)
+backb  = wood(color: #b89068, rough: 0.7)
+white  = plastic(color: #e9e6df, rough: 0.6)
+soil   = concrete(color: #3a2a1e, rough: 1)
+leaf   = plastic(color: #3f6b2e, rough: 0.6)
+red    = fabric(color: #7a2b25)
+navy   = fabric(color: #23324a)
+cream  = plastic(color: #e8dfc8, rough: 0.7)
+green  = fabric(color: #34503a)
+grey   = fabric(color: #6d6a66)
 
-side  = box(0.02, 1.8, 0.32).move(0.39, 0.9, 0).mat(oak).grain(y).mirror(x)
-board = box(0.76, 0.02, 0.32).move(0, 0.02, 0).mat(oak).array(5, 0, 0.44, 0)
-back  = box(0.8, 1.8, 0.01).move(0, 0.9, -0.155).mat(oak).grain(y)
-book1 = box(0.03, 0.24, 0.22, round: 2mm).move(-0.33, 0.15, 0.02).mat(cover).array(6, 0.035, 0, 0)
-book2 = box(0.04, 0.28, 0.24, round: 2mm).move(0.05, 0.17, 0.01).mat(red).array(5, 0.045, 0, 0)
-book3 = box(0.035, 0.22, 0.2, round: 2mm).rotate(0, 0, -12).move(-0.2, 0.58, 0.02).mat(green).array(4, 0.04, 0, 0)
-book4 = box(0.03, 0.26, 0.22, round: 2mm).move(0.12, 1.04, 0.02).mat(cover).array(7, 0.033, 0, 0)
-export side, board, back, book1, book2, book3, book4
+side   = box(0.016, 2.02, 0.28).move(0.392, 1.01, 0).mat(oak).grain(y).mirror(x)
+top    = box(0.768, 0.016, 0.28).move(0, 2.012, 0).mat(oak)
+bottom = box(0.768, 0.016, 0.26).move(0, 0.074, 0.01).mat(oak)
+kick   = box(0.768, 0.066, 0.016).move(0, 0.033, 0.12).mat(oak)
+back   = box(0.77, 1.95, 0.004).move(0, 1.04, -0.13).mat(backb).grain(y)
+shelf  = box(0.764, 0.016, 0.26).move(0, 0.43, 0.005).mat(oak).array(5, 0, 0.32, 0)
+pins   = cylinder(0.0025, 0.012).rotate(0, 0, 90).move(0.378, 0.419, 0.1).mat(metal(color: #b9b9b9)).mirror(x).mirror(z).array(5, 0, 0.32, 0)
+
+// books: a few groups of differing height, thickness and colour, one leaning
+b1 = box(0.028, 0.24, 0.19, round: 2mm).move(-0.36, 0.2, 0.02).mat(navy).array(5, 0.03, 0, 0)
+b2 = box(0.035, 0.21, 0.17, round: 2mm).move(-0.2, 0.187, 0.02).mat(red).array(3, 0.037, 0, 0)
+b3 = box(0.022, 0.27, 0.2, round: 2mm).move(-0.08, 0.217, 0.02).mat(cream).array(6, 0.024, 0, 0)
+lean = box(0.03, 0.25, 0.19, round: 2mm).rotate(0, 0, -16).move(0.11, 0.205, 0.02).mat(green)
+r2 = box(0.03, 0.22, 0.18, round: 2mm).move(-0.35, 0.548, 0.02).mat(grey).array(7, 0.032, 0, 0)
+r2b = box(0.026, 0.25, 0.2, round: 2mm).move(-0.12, 0.563, 0.02).mat(navy).array(4, 0.028, 0, 0)
+stack = box(0.22, 0.03, 0.16, round: 2mm).move(0.22, 0.454, 0.02).mat(red) + box(0.2, 0.025, 0.15, round: 2mm).rotate(0, 6, 0).move(0.22, 0.481, 0.02).mat(cream) + box(0.21, 0.035, 0.16, round: 2mm).rotate(0, -4, 0).move(0.22, 0.511, 0.02).mat(green)
+r3 = box(0.04, 0.3, 0.22, round: 2mm).move(0.1, 0.9, 0.02).mat(cream).array(5, 0.042, 0, 0)
+r4 = box(0.026, 0.2, 0.17, round: 2mm).move(-0.34, 1.18, 0.02).mat(green).array(3, 0.028, 0, 0) + box(0.03, 0.23, 0.18, round: 2mm).move(-0.25, 1.195, 0.02).mat(navy).array(6, 0.032, 0, 0)
+
+// a small plant in a pot on the top shelf
+pot    = lathe([[0, 0], [0.055, 0], [0.065, 0.11], [0.07, 0.12], [0, 0.12]]).move(0.2, 1.719, 0.02).mat(white)
+earth  = cylinder(0.062, 0.01).move(0.2, 1.829, 0.02).mat(soil)
+stalk  = rod([0.2, 1.83, 0.02], [0.21, 1.93, 0.03], 0.004).mat(leaf)
+leaves = cushion(0.07, 0.012, 0.035, soft: 0.6).rotate(0, 0, 25).move(0.045, 0, 0).radial(7).wrinkle(1mm, 2cm).move(0.2, 1.88, 0.02).mat(leaf) + cushion(0.06, 0.01, 0.03, soft: 0.6).rotate(0, 0, 40).move(0.035, 0, 0).radial(6, angle: 330).move(0.21, 1.93, 0.03).mat(leaf)
+export side, top, bottom, kick, back, shelf, pins, b1, b2, b3, lean, r2, r2b, stack, r3, r4, pot, earth, stalk, leaves

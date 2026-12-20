@@ -43,6 +43,13 @@ pub struct Material {
     pub detail: f64,
     pub seed: u32,
     pub planks: f64,
+    /// photo texture set name (from the texture library); None = procedural
+    pub photo: Option<String>,
+    /// "auto": pick a photo set that matches the kind when the library has one
+    pub photo_auto: bool,
+    pub user_color: bool,
+    pub user_size: bool,
+    pub user_bump: bool,
 }
 
 pub fn srgb_to_lin(c: f64) -> f64 {
@@ -135,6 +142,11 @@ impl Material {
             detail: 0.0,
             seed: 7,
             planks: 0.0,
+            photo: None,
+            photo_auto: true,
+            user_color: false,
+            user_size: false,
+            user_bump: false,
         };
         match name {
             "plain" | "paint" => {}
@@ -242,7 +254,7 @@ impl Material {
     }
 
     pub fn keys() -> &'static [&'static str] {
-        &["color", "color2", "rough", "metal", "size", "bump", "opacity", "glow", "detail", "rings", "planks", "seed", "brushed"]
+        &["color", "color2", "rough", "metal", "size", "bump", "opacity", "glow", "detail", "rings", "planks", "seed", "brushed", "photo"]
     }
 
     pub fn apply(&mut self, key: &str, p: &Param) -> Result<(), String> {
@@ -256,12 +268,37 @@ impl Material {
             _ => Err(format!("'{key}' needs a color like #aa5533")),
         };
         match key {
-            "color" => self.color = col(p)?,
+            "color" => {
+                self.color = col(p)?;
+                self.user_color = true;
+            }
+            "photo" => match p {
+                Param::Num(n) if *n == 0.0 => {
+                    self.photo = None;
+                    self.photo_auto = false;
+                }
+                Param::Num(_) => self.photo_auto = true,
+                Param::Text(t) if t == "none" || t == "off" => {
+                    self.photo = None;
+                    self.photo_auto = false;
+                }
+                Param::Text(t) => {
+                    self.photo = Some(t.clone());
+                    self.photo_auto = false;
+                }
+                _ => return Err("'photo' takes a set name like \"leather\", or 0 to turn photos off".into()),
+            },
             "color2" => self.color2 = col(p)?,
             "rough" | "roughness" => self.rough = clamp(num(p)?, 0.02, 1.0),
             "metal" | "metallic" => self.metal = clamp(num(p)?, 0.0, 1.0),
-            "size" | "scale" => self.size = num(p)?.max(0.005),
-            "bump" => self.bump = num(p)?.max(0.0),
+            "size" | "scale" => {
+                self.size = num(p)?.max(0.005);
+                self.user_size = true;
+            }
+            "bump" => {
+                self.bump = num(p)?.max(0.0);
+                self.user_bump = true;
+            }
             "opacity" => self.opacity = clamp(num(p)?, 0.0, 1.0),
             "glow" | "strength" => self.glow = num(p)?.max(0.0),
             "detail" | "rings" | "brushed" => self.detail = num(p)?.max(0.0),
@@ -272,7 +309,51 @@ impl Material {
         Ok(())
     }
 
+    /// The photo set this material would use by default.
+    pub fn auto_photo_name(&self) -> Option<&'static str> {
+        Some(match self.kind {
+            Kind::Leather => "leather",
+            Kind::Fabric => "fabric",
+            Kind::Wood => if self.planks >= 1.0 { "planks" } else { "wood" },
+            Kind::Metal if self.rough >= 0.15 && self.detail > 0.0 => "metal",
+            Kind::Concrete => "concrete",
+            Kind::Marble => "marble",
+            Kind::Brick => "brick",
+            Kind::Tiles => "tiles",
+            Kind::Rubber => "rubber",
+            _ => return None,
+        })
+    }
+
+    /// Decide on a photo set once all options are known; adopts the set's tile size
+    /// unless the script gave one. Returns a warning when a named set is missing.
+    pub fn resolve_photo(&mut self) -> Option<String> {
+        if self.photo_auto {
+            if let Some(n) = self.auto_photo_name() {
+                if crate::photo::tile_size(n).is_some() {
+                    self.photo = Some(n.to_string());
+                }
+            }
+        }
+        let name = self.photo.clone()?;
+        match crate::photo::tile_size(&name) {
+            Some(sz) => {
+                if !self.user_size {
+                    self.size = sz;
+                }
+                None
+            }
+            None => {
+                self.photo = None;
+                Some(format!("photo set '{name}' not found (have: {}); using the procedural texture", crate::photo::available().join(", ")))
+            }
+        }
+    }
+
     pub fn has_texture(&self) -> bool {
+        if self.photo.is_some() {
+            return true;
+        }
         !matches!(self.kind, Kind::Plain | Kind::Glass | Kind::Emissive)
             && !(self.kind == Kind::Metal && self.detail <= 0.0 && self.bump <= 0.0)
     }
@@ -477,6 +558,9 @@ fn wrap_i(i: i64, p: i64) -> i64 {
 }
 
 pub fn generate(m: &Material, size: usize) -> TexSet {
+    if let Some(p) = m.photo.as_deref().and_then(crate::photo::find) {
+        return photo_texset(m, &p, size);
+    }
     let n = size;
     let mut px: Vec<([f64; 3], [u8; 3], f64)> = vec![([0.0; 3], [0; 3], 0.0); n * n];
     crate::par::chunks(&mut px, |first, ch| {
@@ -525,6 +609,48 @@ pub fn generate(m: &Material, size: usize) -> TexSet {
                 ((nv.x * 0.5 + 0.5) * 255.0).round() as u8,
                 ((nv.y * 0.5 + 0.5) * 255.0).round() as u8,
                 ((nv.z * 0.5 + 0.5) * 255.0).round() as u8,
+            ];
+        }
+    }
+    TexSet { size: n, albedo, orm, normal }
+}
+
+/// Texture set from a photo scan: tinted to the material colour (when the script gave
+/// one), roughness re-centred on the material's rough value, normals scaled by bump.
+fn photo_texset(m: &Material, p: &crate::photo::Photo, n: usize) -> TexSet {
+    let strength = if m.user_bump { m.bump } else { 1.0 };
+    let tint = m.user_color;
+    let mut albedo = vec![[0u8; 3]; n * n];
+    let mut orm = vec![[0u8; 3]; n * n];
+    let mut normal = vec![[128u8, 128, 255]; n * n];
+    let metal = (clamp(m.metal, 0.0, 1.0) * 255.0).round() as u8;
+    for y in 0..n {
+        for x in 0..n {
+            let i = y * n + x;
+            let c = p.color.area(x, y, n);
+            let lin = [srgb_to_lin(c[0]), srgb_to_lin(c[1]), srgb_to_lin(c[2])];
+            let out = if tint {
+                let l = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+                let f = (l / p.mean_lum).min(3.0);
+                [m.color[0] * f, m.color[1] * f, m.color[2] * f]
+            } else {
+                lin
+            };
+            albedo[i] = [
+                (lin_to_srgb(out[0]) * 255.0).round() as u8,
+                (lin_to_srgb(out[1]) * 255.0).round() as u8,
+                (lin_to_srgb(out[2]) * 255.0).round() as u8,
+            ];
+            let r = p.rough.as_ref().map(|r| r.area(x, y, n)[0]).unwrap_or(p.mean_rough);
+            let r = clamp(r - p.mean_rough + m.rough, 0.03, 1.0);
+            let ao = p.ao.as_ref().map(|a| a.area(x, y, n)[0]).unwrap_or(1.0);
+            orm[i] = [(ao * 255.0).round() as u8, (r * 255.0).round() as u8, metal];
+            let nn = p.normal.area(x, y, n);
+            let v = crate::math::v3((nn[0] * 2.0 - 1.0) * strength, (nn[1] * 2.0 - 1.0) * strength, (nn[2] * 2.0 - 1.0).max(0.05)).norm();
+            normal[i] = [
+                ((v.x * 0.5 + 0.5) * 255.0).round() as u8,
+                ((v.y * 0.5 + 0.5) * 255.0).round() as u8,
+                ((v.z * 0.5 + 0.5) * 255.0).round() as u8,
             ];
         }
     }

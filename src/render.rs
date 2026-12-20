@@ -147,6 +147,7 @@ struct RT {
     p: [V3; 3],
     n: [V3; 3],
     uv: [[f64; 2]; 3],
+    ao: [f64; 3],
     mat: usize,
     t: V3,
     b: V3,
@@ -303,7 +304,7 @@ pub fn render(scene: &Scene, cache: &mut TexCache, o: &Opts) -> Image {
             } else {
                 (v3(1., 0., 0.), v3(0., 1., 0.))
             };
-            tris.push(RT { p, n: [t.v[0].n, t.v[1].n, t.v[2].n], uv, mat: mi, t: tt, b: bb, lod: 0.0 });
+            tris.push(RT { p, n: [t.v[0].n, t.v[1].n, t.v[2].n], uv, ao: [t.v[0].ao as f64, t.v[1].ao as f64, t.v[2].ao as f64], mat: mi, t: tt, b: bb, lod: 0.0 });
         }
     }
     if tris.is_empty() {
@@ -362,6 +363,10 @@ pub fn render(scene: &Scene, cache: &mut TexCache, o: &Opts) -> Image {
     let ext = radius * 1.6;
     let mut shadow = Shadow { size: sm_size, depth: vec![f32::INFINITY; sm_size * sm_size], r: sr, u: su, f: sf, c: center, ext };
     for t in &tris {
+        // clear glass lets the light through (thin, mostly transparent panes)
+        if mats[t.mat].m.opacity < 0.35 {
+            continue;
+        }
         let s: Vec<(f64, f64, f64)> = t.p.iter().map(|p| shadow.coords(*p)).collect();
         let (a, b, c) = ((s[0].0, s[0].1), (s[1].0, s[1].1), (s[2].0, s[2].1));
         let area = edge(a, b, c);
@@ -642,6 +647,8 @@ impl<'a> ShadeCtx<'a> {
             }
             s.n = (tt * nm[0] + bb * nm[1] + n * nm[2].max(0.05)).norm();
         }
+        let dirt = t.ao[0] * b0 + t.ao[1] * b1 + t.ao[2] * b2;
+        s.albedo = s.albedo * dirt;
         (s, m)
     }
 

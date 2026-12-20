@@ -463,6 +463,8 @@ pub struct Scene {
     pub texsize: usize,
     /// JPEG quality for textures (0 = lossless PNG)
     pub quality: u8,
+    /// strength of baked dirt in creases and near the floor, 0 = off
+    pub dirt: f64,
     pub warnings: Vec<String>,
 }
 
@@ -472,6 +474,7 @@ struct Ctx {
     texsize: usize,
     quality: u8,
     name: String,
+    dirt: f64,
     warnings: Vec<String>,
 }
 
@@ -516,6 +519,7 @@ pub const METHODS: &[(&str, &str)] = &[
     (".grain(axis)", "texture direction: make wood grain / brushing run along x, y or z"),
     (".bend(angle, along: y, toward: z)", "curve the shape: points spread along one axis bend toward another (curved backrests, wrap-around wings, arches)"),
     (".taper(scale, along: y)", "narrow (or widen) the shape toward the + end of an axis: scale is the size there relative to the - end"),
+    (".wrinkle(depth: 3mm, size: 8cm, seed: 1)", "soft, uneven surface: dents and folds for cushions, mattresses, bags, cloth (works on dense shapes like cushion)"),
     (".smooth(angle: 30) / .flat()", "recompute normals: smooth below angle, hard above"),
     (".cut(b) .join(b) .keep(b)", "boolean difference / union / intersection"),
     (".subdivide(levels: 1)", "smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes"),
@@ -1082,6 +1086,12 @@ impl Ctx {
                         };
                         m.apply(&k, &p).map_err(|e| Error { line: at.0, col: at.1, msg: format!("{name}: {e}") })?;
                     }
+                    if a.pos.first().is_some() {
+                        m.user_color = true;
+                    }
+                    if let Some(w) = m.resolve_photo() {
+                        self.warnings.push(format!("line {}: {name}: {w}", at.0));
+                    }
                     self.materials.push(m);
                     return Ok(Value::Mat(self.materials.len() - 1));
                 }
@@ -1263,6 +1273,31 @@ impl Ctx {
                 r.reproject_uv(ax);
                 out(r)
             }
+            "wrinkle" => {
+                a.check_named(&["depth", "size", "seed"])?;
+                let depth = a.num_or(0, "depth", 0.003)?;
+                let size = a.num_or(1, "size", 0.08)?.max(0.005);
+                let seed = a.num_or(2, "seed", 1.0)? as i64;
+                // a handful of random plane waves gives soft, non-repeating folds
+                let waves: Vec<(V3, f64, f64)> = (0..7)
+                    .map(|i| {
+                        let r = |k: i64| crate::noise::rnd(seed * 31 + i, k, 0x5eed);
+                        let d = v3(r(1) * 2.0 - 1.0, r(2) * 2.0 - 1.0, r(3) * 2.0 - 1.0).norm();
+                        let f = (0.6 + r(4) * 1.4) / size;
+                        (d * f, r(5) * std::f64::consts::TAU, 1.0 / (1.0 + i as f64 * 0.35))
+                    })
+                    .collect();
+                let norm: f64 = waves.iter().map(|w| w.2).sum();
+                let mut r = (*m).clone();
+                for t in r.tris.iter_mut() {
+                    for v in t.v.iter_mut() {
+                        let h: f64 = waves.iter().map(|(k, ph, amp)| amp * (k.dot(v.p) + ph).sin()).sum::<f64>() / norm;
+                        v.p = v.p + v.n * (h * depth);
+                    }
+                }
+                r.smooth(75.0);
+                out(r)
+            }
             "smooth" => {
                 let ang = a.num_or(0, "angle", 30.0)?;
                 let mut r = (*m).clone();
@@ -1311,7 +1346,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), warnings: Vec::new() };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, warnings: Vec::new() };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -1344,6 +1379,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         cx.texsize = n;
                     }
                     ("name", Value::Str(s)) | ("name", Value::Sym(s)) => cx.name = s,
+                    ("dirt", Value::Num(n)) => cx.dirt = n.clamp(0.0, 1.0),
                     ("quality", Value::Sym(s)) | ("quality", Value::Str(s)) => match s.as_str() {
                         "low" => {
                             cx.texsize = 256;
@@ -1362,7 +1398,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         }
                         _ => return err(pos, "quality must be low, medium, high or lossless"),
                     },
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name)")),
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt)")),
                 }
             }
             Stmt::Export(items) => {
@@ -1393,5 +1429,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, warnings: cx.warnings })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, warnings: cx.warnings })
 }

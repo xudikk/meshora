@@ -1,23 +1,65 @@
-// Neon shop: drinks fridge 0.72 x 1.95 x 0.64 m
+// Single-door glass beverage cooler as used in shops: 0.60 x 1.86 x 0.60 m,
+// lit header box, framed glass door with a bar handle, five wire shelves of cans and bottles.
 set name = "fridge"
-body  = plastic(color: #111113, rough: 0.4)
-glassd = glass(#d8eef4, opacity: 0.15)
-chrome = chrome()
-cyan  = neon(#21e6ff, glow: 4)
-inner = neon(#ffffff, glow: 0.6)
-wire  = metal(color: #e8e8e8, rough: 0.3, detail: 0)
-blue  = metal(color: #2456c8, rough: 0.3, detail: 0)
-green = metal(color: #2fbf5a, rough: 0.3, detail: 0)
-pink  = metal(color: #e0309a, rough: 0.3, detail: 0)
-shell = box(0.72, 1.95, 0.64, round: 0.02).move(0, 0.975, 0)
-cavity = box(0.62, 1.5, 0.6).move(0, 0.95, 0.06)
-shell = (shell - cavity).mat(body)
-back  = box(0.62, 1.5, 0.01).move(0, 0.95, -0.235).mat(inner)
-header = box(0.66, 0.22, 0.02).move(0, 1.8, 0.325).mat(cyan)
-door  = box(0.64, 1.52, 0.015).move(0, 0.95, 0.33).mat(glassd)
-handle = cylinder(0.012, 0.6).move(0.28, 1.0, 0.36).mat(chrome)
-shelf = box(0.6, 0.01, 0.52).move(0, 0.32, 0.03).mat(wire).array(5, 0, 0.3, 0)
-can   = cylinder(0.033, 0.12, round: 4mm)
-cans1 = can.move(-0.24, 0.39, 0.12).mat(blue).array(4, 0.08, 0, 0) + can.move(0.08, 0.39, 0.12).mat(green).array(3, 0.08, 0, 0)
-cans  = cans1 + cans1.move(0, 0.3, 0) + can.move(-0.24, 0.99, 0.12).mat(pink).array(7, 0.08, 0, 0) + cans1.move(0, 0.9, 0) + can.move(-0.24, 1.59, 0.12).mat(green).array(7, 0.08, 0, 0)
-export shell, back, header, door, handle, shelf, cans
+body   = metal(color: #151517, rough: 0.5)
+liner  = plastic(color: #d9dcde, rough: 0.5)
+frame  = plastic(color: #101012, rough: 0.45)
+gasket = rubber(color: #0c0c0c)
+glassd = glass(#cfe6ee, opacity: 0.16)
+alu    = metal(color: #b9bcc0, rough: 0.3)
+wire   = metal(color: #dfe1e3, rough: 0.35)
+header = neon(#e6fbff, glow: 2)
+led    = neon(#ffffff, glow: 1.6)
+grille = plastic(color: #0d0d0e, rough: 0.6)
+red    = metal(color: #c0181f, rough: 0.35)
+blue   = metal(color: #1f4fae, rough: 0.35)
+lime   = metal(color: #6fbf2a, rough: 0.35)
+silver = metal(color: #c8cacc, rough: 0.3)
+pet    = glass(#a9d8ff, opacity: 0.45)
+orange = plastic(color: #f08a1c, rough: 0.4)
+capw   = plastic(color: #f2f2f2, rough: 0.5)
+
+// cabinet: outer shell with the inside hollowed out, white liner, kick grille, feet
+outer  = box(0.6, 1.62, 0.6, round: 0.012).move(0, 0.87, 0)
+inside = box(0.52, 1.44, 0.56).move(0, 0.9, 0.05)
+shell  = (outer - inside).mat(body)
+back   = box(0.52, 1.44, 0.006).move(0, 0.9, -0.226).mat(liner)
+sides  = box(0.006, 1.44, 0.5).move(0.257, 0.9, 0.0).mat(liner).mirror(x)
+kick   = box(0.5, 0.008, 0.012).move(0, 0.08, 0.301).mat(grille).array(5, 0, 0.018, 0)
+feet   = cylinder(0.02, 0.06).move(0.25, 0.03, 0.24).mat(alu).mirror(x).mirror(z)
+
+// header light box on top
+canopy = box(0.6, 0.24, 0.6, round: 0.01).move(0, 1.74, 0).mat(body)
+panel  = box(0.54, 0.17, 0.01).move(0, 1.74, 0.302).mat(header)
+
+// door: black frame, gasket, glass, aluminium bar handle on the hinge-free side
+door_frame = (box(0.6, 1.5, 0.05, round: 0.006) - box(0.5, 1.38, 0.1)).move(0, 0.9, 0.326).mat(frame)
+door_seal  = (box(0.58, 1.48, 0.012) - box(0.54, 1.44, 0.1)).move(0, 0.9, 0.3).mat(gasket)
+pane       = box(0.52, 1.4, 0.012).move(0, 0.9, 0.33).mat(glassd)
+handle     = (rod([0.25, 0.6, 0.38], [0.25, 1.2, 0.38], 0.012) + rod([0.25, 0.62, 0.352], [0.25, 0.62, 0.38], 0.008) + rod([0.25, 1.18, 0.352], [0.25, 1.18, 0.38], 0.008)).mat(alu)
+ledstrip   = box(0.01, 1.38, 0.008).move(0.245, 0.9, 0.27).mat(led).mirror(x)
+
+// wire shelves: front and back bars with rods across
+rods   = rod([-0.25, 0, 0], [0.25, 0, 0], 0.0025).array(2, 0, 0, 0.46).move(0, 0, -0.21) + rod([-0.24, 0, -0.21], [-0.24, 0, 0.25], 0.002).array(17, 0.03, 0, 0)
+shelves = rods.move(0, 0.3, 0).mat(wire).array(5, 0, 0.28, 0)
+
+// cans: aluminium body, silver lid, colour per row
+can    = lathe([[0, 0], [0.026, 0], [0.033, 0.008], [0.033, 0.112], [0.028, 0.121], [0, 0.121]], seg: 24)
+lid    = cylinder(0.027, 0.002).move(0, 0.121, 0)
+row    = (can.move(-0.2, 0.302, 0.17).array(6, 0.08, 0, 0) + can.move(-0.2, 0.302, 0.09).array(6, 0.08, 0, 0) + can.move(-0.2, 0.302, 0.01).array(6, 0.08, 0, 0))
+cans   = row.mat(red) + row.move(0, 0.56, 0).mat(blue) + row.move(0, 1.12, 0).mat(lime)
+lids   = (lid.move(-0.2, 0.302, 0.17).array(6, 0.08, 0, 0) + lid.move(-0.2, 0.302, 0.09).array(6, 0.08, 0, 0) + lid.move(-0.2, 0.302, 0.01).array(6, 0.08, 0, 0))
+lids   = (lids + lids.move(0, 0.56, 0) + lids.move(0, 1.12, 0)).mat(silver)
+
+// half-litre bottles on the other two shelves
+bottle = lathe([[0, 0], [0.03, 0], [0.032, 0.01], [0.032, 0.13], [0.026, 0.16], [0.013, 0.19], [0.013, 0.205], [0, 0.205]], seg: 20)
+label  = cylinder(0.0325, 0.06, seg: 20).move(0, 0.08, 0)
+cap    = cylinder(0.014, 0.018, seg: 16).move(0, 0.214, 0)
+brow   = bottle.move(-0.2, 0.582, 0.15).array(6, 0.08, 0, 0) + bottle.move(-0.2, 0.582, 0.05).array(6, 0.08, 0, 0)
+lrow   = label.move(-0.2, 0.582, 0.15).array(6, 0.08, 0, 0) + label.move(-0.2, 0.582, 0.05).array(6, 0.08, 0, 0)
+crow   = cap.move(-0.2, 0.582, 0.15).array(6, 0.08, 0, 0) + cap.move(-0.2, 0.582, 0.05).array(6, 0.08, 0, 0)
+bottles = (brow + brow.move(0, 0.56, 0)).mat(pet)
+labels  = (lrow + lrow.move(0, 0.56, 0)).mat(orange)
+caps    = (crow + crow.move(0, 0.56, 0)).mat(capw)
+
+export shell, back, sides, kick, feet, canopy, panel, door_frame, door_seal, pane, handle, ledstrip, shelves, cans, lids, bottles, labels, caps
