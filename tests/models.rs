@@ -56,6 +56,14 @@ fn curves_and_smoothing() {
 }
 
 #[test]
+fn bars_between_points() {
+    let s = ok("x = beam([0, 0, 0], [2, 1, 0], 0.04) + rod([0, 0, 0], [0, 0, 1], 0.02)\nexport x");
+    let w = s["size_m"][0].as_f64().unwrap();
+    assert!((w - 2.0).abs() < 0.05, "beam should span 2 m in x, got {w}");
+    assert!(err("x = rod([1, 1, 1], [1, 1, 1])").contains("same point"));
+}
+
+#[test]
 fn errors_point_to_the_fix() {
     assert!(err("a = boks(1, 1, 1)").contains("Did you mean 'box'"));
     assert!(err("a = box(1, 1, 1).mov(0, 1, 0)").contains("Did you mean 'move'"));

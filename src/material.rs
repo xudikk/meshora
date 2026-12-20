@@ -363,7 +363,8 @@ fn sample(m: &Material, u: f64, v: f64) -> Sample {
                 rough: clamp(m.rough + 0.12 * late - 0.04 * pores + 0.3 * gap, 0.05, 1.0),
                 metal: 0.0,
                 ao: 1.0 - 0.5 * gap,
-                h: -0.35 * late + 0.25 * pores - 1.5 * gap,
+                // dense rings would otherwise turn into steep ridges in the normal map
+                h: (-0.35 * late) * (14.0 / rings as f64).min(1.0) + 0.25 * pores - 1.5 * gap,
             }
         }
         Kind::Leather => {

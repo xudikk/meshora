@@ -112,9 +112,9 @@ Without installing anything: `"command": "npx", "args": ["-y", "meshora", "mcp"]
 
 ## Examples
 
-`examples/` and `examples/library/` hold 16 ready scripts: furniture (gaming chair, sofa, desk,
+`examples/` and `examples/library/` hold 20 ready scripts: furniture (gaming chair, sofa, desk,
 table, bookshelf, bed, floor lamp), weapons (sword, axe, shield), buildings (house, watchtower,
-street lantern), props, curved shapes and a material sheet. Browse them in 3D on the
+street lantern), neon shop fittings (PC case, drinks fridge, display table, glass rack), props, curved shapes and a material sheet. Browse them in 3D on the
 [documentation site](https://xudikk.github.io/meshora/).
 
 ![Example library](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/library.jpg)

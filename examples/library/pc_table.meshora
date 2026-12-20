@@ -1,0 +1,16 @@
+// Neon shop: PC display table 1.84 x 0.8 x 1.14 m with X-braced legs
+set name = "pc_table"
+white = plastic(color: #f4f4f2, rough: 0.25)
+steel = metal(color: #18181a, rough: 0.45, detail: 0.3)
+alu   = metal(color: #c8cacd, rough: 0.3)
+cyan  = neon(#21e6ff, glow: 4)
+top   = box(1.84, 0.04, 1.14, round: 0.01).move(0, 0.78, 0).mat(white)
+leg   = box(0.05, 0.76, 0.05, round: 3mm).move(0.85, 0.38, 0.5).mat(steel).mirror(x).mirror(z)
+apron = box(1.7, 0.06, 0.03).move(0, 0.73, 0.5).mat(steel).mirror(z)
+sidebar = box(0.03, 0.06, 0.95).move(0.85, 0.73, 0).mat(steel).mirror(x)
+xa    = beam([-0.85, 0.12, -0.5], [0.85, 0.12, 0.5], 0.035).mat(steel)
+xb    = beam([-0.85, 0.12, 0.5], [0.85, 0.12, -0.5], 0.035).mat(steel)
+hub   = cylinder(0.045, 0.05).move(0, 0.12, 0).mat(alu)
+edge  = box(1.8, 0.01, 0.01).move(0, 0.755, 0.57).mat(cyan)
+foot  = cylinder(0.03, 0.015).move(0.85, 0.0075, 0.5).mat(alu).mirror(x).mirror(z)
+export top, leg, apron, sidebar, xa, xb, hub, edge, foot

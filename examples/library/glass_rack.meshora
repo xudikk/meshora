@@ -1,0 +1,14 @@
+// Neon shop: glass display rack 2.04 x 1.67 x 0.94 m
+set name = "glass_rack"
+steel = metal(color: #18181a, rough: 0.45, detail: 0.3)
+glassm = glass(#dff3f7, opacity: 0.2)
+cyan  = neon(#21e6ff, glow: 4)
+post  = box(0.03, 1.65, 0.03).move(1.0, 0.835, 0.45).mat(steel).mirror(x).mirror(z)
+rail  = box(2.0, 0.03, 0.03).move(0, 0.02, 0.45).mat(steel).mirror(z).array(2, 0, 1.63, 0)
+side  = box(0.03, 0.03, 0.9).move(1.0, 0.02, 0).mat(steel).mirror(x).array(2, 0, 1.63, 0)
+brace = (beam([-1, 0.03, 0.45], [1, 1.64, 0.45], 0.02) + beam([-1, 1.64, 0.45], [1, 0.03, 0.45], 0.02)).mat(steel)
+shelf = box(1.98, 0.012, 0.88).move(0, 0.45, 0).mat(glassm).array(3, 0, 0.45, 0)
+top   = box(2.0, 0.012, 0.9).move(0, 1.66, 0).mat(glassm)
+led   = box(1.96, 0.008, 0.01).move(0, 0.44, 0.44).mat(cyan).array(3, 0, 0.45, 0)
+feet  = cylinder(0.025, 0.02).move(1.0, 0.0, 0.45).mat(rubber()).mirror(x).mirror(z)
+export post, rail, side, brace, shelf, top, led, feet

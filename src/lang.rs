@@ -491,6 +491,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rect(w, h, round: 0, seg: 4)", "2D profile points of a (rounded) rectangle"),
     ("circle(r, seg: auto)", "2D profile points of a circle"),
     ("ngon(sides, r)", "2D profile points of a regular polygon"),
+    ("beam(from, to, size: 0.03, round: 0)", "square bar between two 3D points: frames, X-legs, braces, rails"),
+    ("rod(from, to, r: 0.015)", "round bar between two 3D points: poles, pipes, struts"),
     ("sweep(profile, path, closed: 0, twist: 0, scale: 1, smooth: 40)", "push a 2D profile along a 3D path: pipes, rails, frames, handles, cables"),
     ("loft([section, ...], [height, ...], smooth: 1)", "skin between 2D sections stacked along Y, curved through them: bottles, vases, organic shapes"),
     ("spline(points, seg: 8, closed: 0)", "smooth curve through points (2D or 3D) for paths and profiles"),
@@ -909,6 +911,41 @@ impl Ctx {
                 a.check_named(&["sides", "r"])?;
                 let n = a.num(0, "sides")?.round().max(3.0) as usize;
                 Ok(pts_value(prim::regular_polygon(n, a.positive(1, "r")?)))
+            }
+            "beam" | "rod" => {
+                let is_rod = name == "rod";
+                a.check_named(if is_rod { &["from", "to", "r", "seg"] } else { &["from", "to", "size", "round"] })?;
+                let ends = |a: &mut Args, i: usize, n: &str| -> Result<V3, Error> {
+                    let v = a.get(i, n).ok_or(Error { line: at.0, col: at.1, msg: format!("{name}: missing {n} point, e.g. {name}([0, 0, 0], [1, 1, 0], 0.03)") })?;
+                    let p = points3(&Value::List(vec![v]), at, name)?;
+                    Ok(p[0])
+                };
+                let p0 = ends(&mut a, 0, "from")?;
+                let p1 = ends(&mut a, 1, "to")?;
+                let d = p1 - p0;
+                let len = d.len();
+                if len < 1e-9 {
+                    return err(at, &format!("{name}: from and to are the same point"));
+                }
+                let base = if is_rod {
+                    let r = a.num_or(2, "r", 0.015)?;
+                    let s = segs(a.num_or(3, "seg", auto(r))?);
+                    prim::wrap_uv(prim::cylinder(r, r, len, s, true), prim::Wrap::Cylinder, r)
+                } else {
+                    let w = a.num_or(2, "size", 0.03)?;
+                    let r = a.num_or(3, "round", 0.0)?.min(w * 0.49);
+                    if r > 0.0 { prim::rounded_box(w, len, w, r, 3) } else { prim::cuboid(w, len, w) }
+                };
+                let dir = d * (1.0 / len);
+                let up = V3 { x: 0.0, y: 1.0, z: 0.0 };
+                let axis = up.cross(dir);
+                let rot = if axis.len() < 1e-9 {
+                    if dir.y < 0.0 { M4::rot_x(180.0) } else { M4::identity() }
+                } else {
+                    M4::rot_axis(axis.norm(), up.dot(dir).clamp(-1.0, 1.0).acos().to_degrees())
+                };
+                let mid = (p0 + p1) * 0.5;
+                mesh(base.transformed(&rot.then(M4::translate(mid))))
             }
             "sweep" => {
                 a.check_named(&["profile", "path", "closed", "twist", "scale", "smooth", "caps"])?;
