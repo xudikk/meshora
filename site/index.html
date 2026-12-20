@@ -25,6 +25,8 @@ nav a{text-decoration:none;font-weight:600}
 .lead{font-size:19px;color:var(--mute);max-width:52ch}
 .viewer{position:relative;height:min(60vh,520px);background:var(--soft);border-radius:18px;overflow:hidden}
 .viewer canvas{display:block;width:100%;height:100%;touch-action:none}
+.viewer img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.viewer img[hidden]{display:none}
 .viewer .tag{position:absolute;left:14px;top:12px;background:var(--hot);color:#fff;font-weight:600;font-size:14px;padding:4px 12px;border-radius:99px}
 .viewer .load{position:absolute;right:14px;bottom:10px;font-size:13px;color:var(--mute)}
 section{padding:36px 0;border-top:2px solid var(--soft)}
@@ -57,7 +59,7 @@ legs = box(0.04, 0.72, 0.04).move(0.55, 0.36, 0.3).mat(oak).mirror(x).mirror(z)
 export top, legs</code></pre>
 <pre><code>cargo install meshora    pip install meshora    npx meshora</code></pre>
     </div>
-    <div class="viewer" id="viewer"><span class="tag" id="vname">gaming chair</span><span class="load" id="vload"></span></div>
+    <div class="viewer" id="viewer"><img id="vimg" alt=""><span class="tag" id="vname">gaming chair</span><span class="load" id="vload"></span></div>
   </div>
 </header>
 <main>
@@ -95,6 +97,46 @@ fs.writeFileSync('chair.glb', build(script).glb)</code></pre>
 <footer>Meshora by Xudoyberdi Egamberdiyev. Free for any use, including commercial: MIT or Apache-2.0. JPEG encoding is based in part on the work of the Independent JPEG Group.</footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script>
+// Gallery, scripts and the reference work without WebGL; the 3D viewer below adds itself
+// when three.js loads, and until then (or if it cannot) the preview picture is shown.
+(function () {
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const img = document.getElementById('vimg');
+  let current = null;
+  function show(name) {
+    current = name;
+    document.getElementById('vname').textContent = name.replace(/_/g, ' ');
+    img.src = `models/${name}.png`;
+    img.alt = name.replace(/_/g, ' ') + ' preview';
+    if (window.meshora3d) window.meshora3d(name); else img.hidden = false;
+    fetch(`models/${name}.meshora.txt`).then(x => x.text()).then(t => {
+      document.getElementById('src').textContent = t;
+      document.getElementById('srcname').textContent = name.replace(/_/g, ' ') + ' script';
+    });
+  }
+  window.addEventListener('meshora3d', () => { if (current) window.meshora3d(current); });
+  fetch('models/index.json').then(x => x.json()).then(items => {
+    const cats = ['all', ...new Set(items.map(i => i.category))];
+    const filters = document.getElementById('filters');
+    filters.innerHTML = cats.map(c => `<button data-c="${esc(c)}" aria-pressed="${c === 'all'}">${esc(c)}</button>`).join('');
+    const grid = document.getElementById('grid');
+    const draw = cat => {
+      grid.innerHTML = items.filter(i => cat === 'all' || i.category === cat).map(i =>
+        `<button class="card" data-n="${esc(i.name)}"><img src="models/${esc(i.name)}.png" alt="${esc(i.name.replace(/_/g, ' '))}" loading="lazy"><div><b>${esc(i.name.replace(/_/g, ' '))}</b><span>${esc(i.triangles.toLocaleString('en'))} triangles, ${esc(i.kb)} KB, ${esc(i.size.join(' x '))} m</span></div></button>`).join('');
+    };
+    draw('all');
+    filters.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; for (const x of filters.children) x.setAttribute('aria-pressed', x === b); draw(b.dataset.c); });
+    grid.addEventListener('click', e => { const b = e.target.closest('.card'); if (!b) return; show(b.dataset.n); document.getElementById('viewer').scrollIntoView({behavior: 'smooth', block: 'center'}); });
+    show(items.some(i => i.name === 'gaming_chair') ? 'gaming_chair' : items[0].name);
+  });
+  fetch('reference.md').then(x => x.text()).then(md => {
+    const put = () => { document.getElementById('refbody').innerHTML = window.marked ? marked.parse(md) : '<pre>' + esc(md) + '</pre>'; };
+    if (window.marked) put(); else { put(); window.addEventListener('load', put); }
+  });
+})();
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" async></script>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
 </script>
@@ -105,6 +147,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 {
 const el = document.getElementById('viewer');
+const img = document.getElementById('vimg');
 const r = new THREE.WebGLRenderer({antialias: true, alpha: true});
 r.setPixelRatio(Math.min(devicePixelRatio, 2));
 r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -119,18 +162,19 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowM
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 const cam = new THREE.PerspectiveCamera(32, 1, 0.01, 500);
 const ctl = new OrbitControls(cam, r.domElement); ctl.enableDamping = true;
-let obj = null;
+let obj = null, token = 0;
 new ResizeObserver(() => { const w = el.clientWidth, h = el.clientHeight; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }).observe(el);
 (function loop() { ctl.update(); r.render(scene, cam); requestAnimationFrame(loop); })();
 const loader = new GLTFLoader();
 const vload = document.getElementById('vload');
-function show(name) {
-  document.getElementById('vname').textContent = name.replace(/_/g, ' ');
+window.meshora3d = name => {
+  const my = ++token;
   vload.textContent = 'loading...';
   loader.load(`models/${name}.glb`, g => {
+    if (my !== token) return;
     if (obj) scene.remove(obj);
     obj = g.scene;
-    obj.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    obj.traverse(o => { if (o.isMesh) { o.castShadow = !(o.material && o.material.transparent); o.receiveShadow = true; } });
     const box = new THREE.Box3().setFromObject(obj);
     obj.position.y -= box.min.y;
     box.setFromObject(obj);
@@ -140,28 +184,10 @@ function show(name) {
     cam.position.set(c.x + d * 0.6, c.y + d * 0.45, c.z + d * 0.85);
     ctl.target.copy(c); ctl.update();
     vload.textContent = '';
-  }, e => { if (e.total) vload.textContent = Math.round(e.loaded / e.total * 100) + '%'; }, () => { vload.textContent = 'could not load'; });
-  fetch(`models/${name}.meshora.txt`).then(x => x.text()).then(t => {
-    document.getElementById('src').textContent = t;
-    document.getElementById('srcname').textContent = name.replace(/_/g, ' ') + ' script';
-  });
-}
-const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-fetch('models/index.json').then(x => x.json()).then(items => {
-  const cats = ['all', ...new Set(items.map(i => i.category))];
-  const filters = document.getElementById('filters');
-  filters.innerHTML = cats.map(c => `<button data-c="${esc(c)}" aria-pressed="${c === 'all'}">${esc(c)}</button>`).join('');
-  const grid = document.getElementById('grid');
-  const draw = cat => {
-    grid.innerHTML = items.filter(i => cat === 'all' || i.category === cat).map(i =>
-      `<button class="card" data-n="${esc(i.name)}"><img src="models/${esc(i.name)}.png" alt="${esc(i.name.replace(/_/g, ' '))}" loading="lazy"><div><b>${esc(i.name.replace(/_/g, ' '))}</b><span>${esc(i.triangles.toLocaleString('en'))} triangles, ${esc(i.kb)} KB, ${esc(i.size.join(' x '))} m</span></div></button>`).join('');
-  };
-  draw('all');
-  filters.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; for (const x of filters.children) x.setAttribute('aria-pressed', x === b); draw(b.dataset.c); });
-  grid.addEventListener('click', e => { const b = e.target.closest('.card'); if (!b) return; show(b.dataset.n); el.scrollIntoView({behavior: 'smooth', block: 'center'}); });
-  show(items.some(i => i.name === 'gaming_chair') ? 'gaming_chair' : items[0].name);
-});
-fetch('reference.md').then(x => x.text()).then(md => { document.getElementById('refbody').innerHTML = window.marked ? marked.parse(md) : '<pre>' + esc(md) + '</pre>'; });
+    img.hidden = true;
+  }, e => { if (my === token && e.total) vload.textContent = Math.round(e.loaded / e.total * 100) + '%'; }, () => { if (my === token) { vload.textContent = '3D view unavailable, showing the preview'; img.hidden = false; } });
+};
+window.dispatchEvent(new Event('meshora3d'));
 }
 </script>
 </body>
