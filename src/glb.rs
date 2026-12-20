@@ -257,13 +257,24 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         g.hash(&mut h);
         h.finish()
     };
+    // web: a material that covers only a small area (feet pads, screws, a label) gets a
+    // half-size texture; it is never seen up close enough to need more
+    let mut area: HashMap<usize, f64> = HashMap::new();
+    if web {
+        for (_, m) in &scene.nodes {
+            for t in &m.tris {
+                *area.entry(t.mat.unwrap_or(default_idx)).or_default() += t.area();
+            }
+        }
+    }
+    let tex_for = |mi: usize| if web && area.get(&mi).copied().unwrap_or(0.0) < 0.05 { (texsize / 2).max(64) } else { texsize };
     let mut grey_uses: HashMap<u64, usize> = HashMap::new();
     let mut seen_mats: Vec<usize> = scene.nodes.iter().flat_map(|(_, m)| m.tris.iter().map(|t| t.mat.unwrap_or(default_idx))).collect();
     seen_mats.sort();
     seen_mats.dedup();
     for &mi in &seen_mats {
         if mats[mi].has_texture() {
-            if let Some((g, _)) = &cache.get(mi, &mats[mi], texsize).grey {
+            if let Some((g, _)) = &cache.get(mi, &mats[mi], tex_for(mi)).grey {
                 *grey_uses.entry(hash(g)).or_default() += 1;
             }
         }
@@ -294,7 +305,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                 });
                 let mut jm = json!({"name": m.name});
                 if m.has_texture() {
-                    let ts = cache.get(mi, m, texsize).clone();
+                    let ts = cache.get(mi, m, tex_for(mi)).clone();
                     let q = quality;
                     let bin = &mut w.bin;
                     let mut add_raw = |bytes: Vec<u8>, mime: &str| -> usize {
@@ -884,5 +895,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, warnings: vec![] })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, lods: 0, merge: false, warnings: vec![] })
 }

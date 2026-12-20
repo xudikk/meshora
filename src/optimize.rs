@@ -268,3 +268,207 @@ pub fn remove_hidden(nodes: &mut [(String, Mesh)], mats: &[Material]) -> usize {
     }
     removed
 }
+
+// ------------------------------------------------------------------ LOD
+
+type Quadric = [f64; 10];
+
+fn plane_quadric(n: V3, p: V3, w: f64) -> Quadric {
+    let d = -n.dot(p);
+    [n.x * n.x * w, n.x * n.y * w, n.x * n.z * w, n.x * d * w, n.y * n.y * w, n.y * n.z * w, n.y * d * w, n.z * n.z * w, n.z * d * w, d * d * w]
+}
+
+fn qadd(a: &mut Quadric, b: &Quadric) {
+    for i in 0..10 {
+        a[i] += b[i];
+    }
+}
+
+fn qerr(q: &Quadric, p: V3) -> f64 {
+    let (x, y, z) = (p.x, p.y, p.z);
+    (q[0] * x * x + 2.0 * q[1] * x * y + 2.0 * q[2] * x * z + 2.0 * q[3] * x + q[4] * y * y + 2.0 * q[5] * y * z + 2.0 * q[6] * y + q[7] * z * z + 2.0 * q[8] * z + q[9]).max(0.0)
+}
+
+#[derive(PartialEq)]
+struct Cand(f64, usize, usize, u32, u32);
+impl Eq for Cand {}
+impl PartialOrd for Cand {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Cand {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        o.0.partial_cmp(&self.0).unwrap_or(std::cmp::Ordering::Equal)
+    }
+}
+
+/// Simplify a mesh to about `ratio` of its triangles by collapsing the edges whose
+/// removal changes the surface least (quadric error), never moving the surface more
+/// than `max_err` meters. Normals, texture coordinates and dirt stay with each corner.
+pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
+    let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut pos: Vec<V3> = Vec::new();
+    let mut tris: Vec<[usize; 3]> = Vec::new();
+    for t in &m.tris {
+        let mut r = [0; 3];
+        for k in 0..3 {
+            let n = pos.len();
+            r[k] = *ids.entry(weld_key(t.v[k].p)).or_insert(n);
+            if r[k] == n {
+                pos.push(t.v[k].p);
+            }
+        }
+        tris.push(r);
+    }
+    let nv = pos.len();
+    let mut alive = vec![true; tris.len()];
+    let mut vt: Vec<Vec<usize>> = vec![Vec::new(); nv];
+    let mut q: Vec<Quadric> = vec![[0.0; 10]; nv];
+    for (ti, t) in tris.iter().enumerate() {
+        if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
+            alive[ti] = false;
+            continue;
+        }
+        let (a, b, c) = (pos[t[0]], pos[t[1]], pos[t[2]]);
+        let cr = (b - a).cross(c - a);
+        let area = cr.len() * 0.5;
+        if area < 1e-14 {
+            alive[ti] = false;
+            continue;
+        }
+        let pq = plane_quadric(cr.norm(), a, area);
+        for &v in t {
+            qadd(&mut q[v], &pq);
+            vt[v].push(ti);
+        }
+    }
+    // edges on a border or between materials keep their place: add a steep plane along them
+    let mut edge_tris: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (ti, t) in tris.iter().enumerate() {
+        if !alive[ti] {
+            continue;
+        }
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            edge_tris.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(ti);
+        }
+    }
+    for (&(a, b), ts) in &edge_tris {
+        let border = ts.len() == 1 || ts.iter().any(|&t| m.tris[t].mat != m.tris[ts[0]].mat);
+        if !border {
+            continue;
+        }
+        let t = tris[ts[0]];
+        let n = (pos[t[1]] - pos[t[0]]).cross(pos[t[2]] - pos[t[0]]).norm();
+        let e = pos[b] - pos[a];
+        let side = e.cross(n).norm();
+        if side.len() < 0.5 {
+            continue;
+        }
+        let pq = plane_quadric(side, pos[a], e.dot(e) * 10.0);
+        qadd(&mut q[a], &pq);
+        qadd(&mut q[b], &pq);
+    }
+    let mut ver = vec![0u32; nv];
+    let mut dead = vec![false; nv];
+    let mut heap = std::collections::BinaryHeap::new();
+    let push = |heap: &mut std::collections::BinaryHeap<Cand>, q: &[Quadric], ver: &[u32], u: usize, v: usize| {
+        let mut qq = q[u];
+        qadd(&mut qq, &q[v]);
+        heap.push(Cand(qerr(&qq, pos[v]), u, v, ver[u], ver[v]));
+    };
+    for &(a, b) in edge_tris.keys() {
+        push(&mut heap, &q, &ver, a, b);
+        push(&mut heap, &q, &ver, b, a);
+    }
+    let mut live = alive.iter().filter(|&&a| a).count();
+    let target = ((live as f64) * ratio).ceil() as usize;
+    let max_cost = max_err * max_err;
+    while live > target {
+        let Some(Cand(cost, u, v, vu, vv)) = heap.pop() else { break };
+        if dead[u] || dead[v] || ver[u] != vu || ver[v] != vv {
+            continue;
+        }
+        // the quadric is area weighted: compare against the error over the touched area
+        let area: f64 = vt[u].iter().filter(|&&t| alive[t]).map(|&t| (pos[tris[t][1]] - pos[tris[t][0]]).cross(pos[tris[t][2]] - pos[tris[t][0]]).len() * 0.5).sum::<f64>().max(1e-12);
+        if cost / area > max_cost {
+            continue;
+        }
+        // reject collapses that fold a triangle over
+        let mut ok = true;
+        for &t in &vt[u] {
+            if !alive[t] || tris[t].contains(&v) {
+                continue;
+            }
+            let p: Vec<V3> = tris[t].iter().map(|&x| pos[x]).collect();
+            let n0 = (p[1] - p[0]).cross(p[2] - p[0]);
+            let r: Vec<V3> = tris[t].iter().map(|&x| if x == u { pos[v] } else { pos[x] }).collect();
+            let n1 = (r[1] - r[0]).cross(r[2] - r[0]);
+            if n1.len() < 1e-12 || n0.norm().dot(n1.norm()) < 0.3 {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        dead[u] = true;
+        let ut = std::mem::take(&mut vt[u]);
+        for t in ut {
+            if !alive[t] {
+                continue;
+            }
+            if tris[t].contains(&v) {
+                alive[t] = false;
+                live -= 1;
+                continue;
+            }
+            for x in tris[t].iter_mut() {
+                if *x == u {
+                    *x = v;
+                }
+            }
+            vt[v].push(t);
+        }
+        vt[v].retain(|&t| alive[t]);
+        let qu = q[u];
+        qadd(&mut q[v], &qu);
+        ver[v] += 1;
+        let mut nb: Vec<usize> = vt[v].iter().flat_map(|&t| tris[t]).filter(|&x| x != v).collect();
+        nb.sort();
+        nb.dedup();
+        for w in nb {
+            ver[w] += 1;
+        }
+        let nb2: Vec<usize> = vt[v].iter().flat_map(|&t| tris[t]).filter(|&x| x != v).collect();
+        for &w in &nb2 {
+            push(&mut heap, &q, &ver, v, w);
+            push(&mut heap, &q, &ver, w, v);
+            // the neighbour's other edges changed version too
+            for &t2 in &vt[w] {
+                if alive[t2] {
+                    for &x in &tris[t2] {
+                        if x != w && x != v {
+                            push(&mut heap, &q, &ver, w, x);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Mesh::new();
+    for (ti, t) in m.tris.iter().enumerate() {
+        if !alive[ti] {
+            continue;
+        }
+        let mut nt = t.clone();
+        for k in 0..3 {
+            nt.v[k].p = pos[tris[ti][k]];
+        }
+        if nt.area() > 1e-14 {
+            out.tris.push(nt);
+        }
+    }
+    out
+}

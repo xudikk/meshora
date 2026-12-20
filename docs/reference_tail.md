@@ -42,11 +42,54 @@ centred on the origin facing +Z, `\n` starts a new line, `align: left|center|rig
 
 Models keep positions, normals, texture coordinates and dirt colours; tangents are left out
 because Godot, three.js and Blender compute them (`set tangents = on` writes them, about 25%
-bigger). `set quality = low` uses 256 px textures.
+bigger). `set quality = low` uses 256 px textures. Faces buried inside another closed, opaque
+part (the underside of a top resting on a body, the back of a badge set into a panel) are
+removed before export (`set cull = off` keeps them). Colours of one photo texture share a single
+grey image tinted by the material colour.
 
 Textured materials export three tileable maps per material (base color, occlusion-roughness-
 metallic, normal map; JPEG by default, identical maps stored once) following glTF PBR, so Godot imports them as a StandardMaterial3D with
 no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` above 1).
+`glass` adds `KHR_materials_transmission` and `KHR_materials_ior`, so viewers that support them
+draw real see-through glass; Godot uses the alpha.
+
+## Web profile, LODs and many copies
+
+`set profile = web` (or `meshora build --web`) writes a file about half the size for three.js and
+Babylon.js: 16-bit positions, normals and texture coordinates (`KHR_mesh_quantization`),
+meshopt-compressed buffers (`EXT_meshopt_compression`), JPEG quality 80, textures at most
+512 px, and glass as opaque + transmission so three.js shows it see-through. Godot 4 cannot read
+these extensions: keep the default `full` profile for Godot. `set meshopt = off` keeps the
+16-bit data without compression (no decoder needed).
+
+```js
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+```
+
+`set lod = 2` (or `--lod 2`) also writes `model.lod1.glb` (half the triangles, half-size
+textures) and `model.lod2.glb` (a quarter, quarter-size textures) next to the model. Use them
+with `THREE.LOD`, or load lod2 first to show something at once.
+
+`set merge = on` (or `--merge`) joins all parts into one mesh, so a copy costs one draw call per
+material instead of one per part and material. For many copies of a model, load it once and
+reuse it: `gltf.scene.clone()` shares geometry, materials and textures; an `InstancedMesh` per
+mesh draws all copies at once:
+
+```js
+const src = (await loader.loadAsync('pc_case.glb')).scene;
+src.updateMatrixWorld(true);
+src.traverse(o => {
+  if (!o.isMesh) return;
+  const im = new THREE.InstancedMesh(o.geometry, o.material, spots.length);
+  spots.forEach((p, i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y, p.z).multiply(o.matrixWorld)));
+  scene.add(im);
+});
+```
+
+25 PC cases (web, merged): 25 separate loads = 325 draw calls and 6.5 MB of geometry in memory;
+`InstancedMesh` = 13 draw calls and 267 KB. In Godot use `MultiMeshInstance3D` the same way.
 
 ## Output
 

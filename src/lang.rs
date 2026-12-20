@@ -474,7 +474,32 @@ pub struct Scene {
     pub meshopt: bool,
     /// remove faces buried inside other closed parts before export
     pub cull: bool,
+    /// number of lower-detail copies to write next to the model (0-3)
+    pub lods: usize,
+    /// join all parts into one mesh (one draw call per material)
+    pub merge: bool,
     pub warnings: Vec<String>,
+}
+
+impl Scene {
+    /// A copy of the scene (meshes and materials) for writing a variant of it.
+    pub fn clone_shallow(&self) -> Scene {
+        Scene {
+            name: self.name.clone(),
+            nodes: self.nodes.clone(),
+            materials: self.materials.clone(),
+            texsize: self.texsize,
+            quality: self.quality,
+            dirt: self.dirt,
+            tangents: self.tangents,
+            web: self.web,
+            meshopt: self.meshopt,
+            cull: self.cull,
+            lods: 0,
+            merge: self.merge,
+            warnings: Vec::new(),
+        }
+    }
 }
 
 struct Ctx {
@@ -488,6 +513,8 @@ struct Ctx {
     web: bool,
     meshopt: bool,
     cull: bool,
+    lods: usize,
+    merge: bool,
     warnings: Vec<String>,
 }
 
@@ -1457,7 +1484,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, warnings: Vec::new() };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, merge: false, warnings: Vec::new() };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -1498,6 +1525,9 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         "full" | "godot" => cx.web = false,
                         _ => return err(pos, "profile must be web or full"),
                     },
+                    ("lod", Value::Num(n)) | ("lods", Value::Num(n)) => cx.lods = (n.max(0.0) as usize).min(3),
+                    ("merge", Value::Num(n)) => cx.merge = n > 0.0,
+                    ("merge", Value::Sym(s)) | ("merge", Value::Str(s)) => cx.merge = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("cull", Value::Num(n)) => cx.cull = n > 0.0,
                     ("cull", Value::Sym(s)) | ("cull", Value::Str(s)) => cx.cull = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("meshopt", Value::Num(n)) => cx.meshopt = n > 0.0,
@@ -1520,7 +1550,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         }
                         _ => return err(pos, "quality must be low, medium, high or lossless"),
                     },
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt, cull)")),
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt, cull, lod, merge)")),
                 }
             }
             Stmt::Export(items) => {
@@ -1551,5 +1581,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, warnings: cx.warnings })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, lods: cx.lods, merge: cx.merge, warnings: cx.warnings })
 }

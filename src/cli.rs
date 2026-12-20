@@ -16,6 +16,8 @@ fn usage() -> ! {
 usage:
   meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|low]
                 [--grid] [--size 1024x768] [--ssaa 2] [--angle AZ,EL] [--json]
+                [--web] [--lod N] [--merge]   web: smaller file for three.js; lod: also write N
+                lower-detail copies; merge: one mesh, one draw call per material
   meshora check <script.meshora | -> [--json]   parse + evaluate, print stats or the first error
   (use - to read the script from stdin; --json prints one machine-readable line)
   meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid]
@@ -58,6 +60,10 @@ pub fn run(args: Vec<String>) {
                 })
             }
             "--grid" => o.grid = true,
+            "--web" => o.web = Some(true),
+            "--full" => o.web = Some(false),
+            "--merge" => o.merge = Some(true),
+            "--lod" => o.lods = Some(val().parse().unwrap_or(2)),
             "--json" => json_out = true,
             "--short" => short = true,
             "-" => input = Some("-".into()),
@@ -124,6 +130,15 @@ pub fn run(args: Vec<String>) {
             let out = out.map(PathBuf::from).unwrap_or_else(|| if path == "-" { PathBuf::from("model.glb") } else { Path::new(&path).with_extension("glb") });
             write(&out, r.glb.as_deref().unwrap());
             js["glb"] = serde_json::json!(out.display().to_string());
+            let mut lod_paths = Vec::new();
+            for (i, b) in r.lods.iter().enumerate() {
+                let lp = out.with_extension(format!("lod{}.glb", i + 1));
+                write(&lp, b);
+                lod_paths.push(lp.display().to_string());
+            }
+            if !lod_paths.is_empty() {
+                js["lod_files"] = serde_json::json!(lod_paths);
+            }
             if let (Some(p), Some(png)) = (&preview, &r.png) {
                 write(Path::new(p), png);
                 js["preview"] = serde_json::json!(p);

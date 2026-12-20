@@ -28,6 +28,8 @@ pub mod text;
 
 pub struct BuildResult {
     pub glb: Option<Vec<u8>>,
+    /// lower-detail copies of the model (LOD 1, 2, ...), when asked for
+    pub lods: Vec<Vec<u8>>,
     pub png: Option<Vec<u8>>,
     pub report: String,
     pub ok: bool,
@@ -44,11 +46,17 @@ pub struct BuildOpts {
     pub height: usize,
     pub ssaa: usize,
     pub angles: Option<(f64, f64)>,
+    /// override `set lod` (number of lower-detail copies, 0-3)
+    pub lods: Option<usize>,
+    /// override `set profile` (true = web)
+    pub web: Option<bool>,
+    /// override `set merge`
+    pub merge: Option<bool>,
 }
 
 impl Default for BuildOpts {
     fn default() -> Self {
-        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None }
+        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None }
     }
 }
 
@@ -64,6 +72,7 @@ pub fn build(src: &str, o: BuildOpts) -> BuildResult {
         let h = std::thread::Builder::new().stack_size(512 << 20).spawn(move || build_inner(&src, &o)).unwrap();
     h.join().unwrap_or_else(|_| BuildResult {
         glb: None,
+        lods: Vec::new(),
         png: None,
         report: "internal error while building (please report the script)".into(),
         ok: false,
@@ -79,6 +88,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         Err(e) => {
             return BuildResult {
                 glb: None,
+                lods: Vec::new(),
                 png: None,
                 report: format!("error: {e}\n"),
                 ok: false,
@@ -86,8 +96,24 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
             }
         }
     };
+    if let Some(w) = o.web {
+        scene.web = w;
+    }
+    if let Some(m) = o.merge {
+        scene.merge = m;
+    }
+    if let Some(n) = o.lods {
+        scene.lods = n.min(3);
+    }
     bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
     let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
+    if scene.merge && scene.nodes.len() > 1 {
+        let mut all = mesh::Mesh::new();
+        for (_, m) in scene.nodes.drain(..) {
+            all.tris.extend(m.tris);
+        }
+        scene.nodes.push((scene.name.clone(), all));
+    }
     let mut cache = glb::TexCache::default();
     let mut report = String::new();
     let mut glb_bytes = None;
@@ -114,8 +140,28 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     js["max"] = serde_json::json!([hi.x, hi.y, hi.z]);
     js["kb"] = serde_json::json!(st.bytes / 1024);
     js["materials"] = serde_json::json!(st.materials);
+    let mut lods = Vec::new();
     if o.glb {
         glb_bytes = Some(bytes);
+        // lower-detail copies: fewer triangles, smaller textures
+        let diag = sz.len().max(1e-3);
+        let mut lod_kb = Vec::new();
+        for level in 1..=scene.lods {
+            let (ratio, err) = [(0.5, 0.002), (0.25, 0.006), (0.12, 0.015)][level - 1];
+            let mut ls = scene.clone_shallow();
+            for (_, m) in ls.nodes.iter_mut() {
+                *m = optimize::simplify(m, ratio, diag * err);
+            }
+            ls.texsize = (scene.texsize >> level).max(64);
+            let mut lc = glb::TexCache::default();
+            let (b, lst) = glb::export(&ls, &mut lc);
+            report.push_str(&format!("lod {level}: {} triangles, {} KB\n", lst.triangles, lst.bytes / 1024));
+            lod_kb.push(serde_json::json!({"triangles": lst.triangles, "kb": lst.bytes / 1024}));
+            lods.push(b);
+        }
+        if !lod_kb.is_empty() {
+            js["lods"] = serde_json::json!(lod_kb);
+        }
     }
     if hidden > 0 {
         report.push_str(&format!("hidden faces removed: {hidden} triangles\n"));
@@ -138,7 +184,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         report.push_str(&format!("time: {:.0} ms\n", ms));
     }
     js["ms"] = serde_json::json!(ms.round());
-    BuildResult { glb: glb_bytes, png, report, ok: true, json: js }
+    BuildResult { glb: glb_bytes, lods, png, report, ok: true, json: js }
 }
 
 

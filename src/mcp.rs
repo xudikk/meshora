@@ -14,7 +14,10 @@ fn tools() -> Value {
                 "script": {"type": "string"},
                 "save": {"type": "string", "description": "path of the .glb to write; omit to only preview"},
                 "view": {"type": "string", "enum": ["iso", "front", "side", "back", "top", "grid"], "description": "camera, default iso"},
-                "image": {"type": "boolean", "description": "return the PNG preview, default true"}
+                "image": {"type": "boolean", "description": "return the PNG preview, default true"},
+                "profile": {"type": "string", "enum": ["full", "web"], "description": "web: smaller file for three.js (needs MeshoptDecoder); full: Godot, Blender, any viewer (default)"},
+                "merge": {"type": "boolean", "description": "join all parts into one mesh: one draw call per material (best for many copies)"},
+                "lods": {"type": "integer", "minimum": 0, "maximum": 3, "description": "also save this many lower-detail copies next to the .glb (name.lod1.glb ...)"}
             }, "required": ["script"]}
         },
         {
@@ -48,6 +51,9 @@ fn call(name: &str, args: &Value) -> Value {
                     height: 600,
                     ssaa: 2,
                     angles: None,
+                    lods: args["lods"].as_u64().map(|n| n as usize),
+                    web: args["profile"].as_str().map(|p| p == "web"),
+                    merge: args["merge"].as_bool(),
                 },
             );
             if !r.ok {
@@ -58,6 +64,12 @@ fn call(name: &str, args: &Value) -> Value {
                 let path = if path.ends_with(".glb") { path } else { format!("{path}.glb") };
                 if let Err(e) = std::fs::write(&path, r.glb.as_deref().unwrap_or(&[])) {
                     return text(format!("{report}error: cannot write {path}: {e}"), true);
+                }
+                for (i, b) in r.lods.iter().enumerate() {
+                    let lp = format!("{}.lod{}.glb", path.trim_end_matches(".glb"), i + 1);
+                    if let Err(e) = std::fs::write(&lp, b) {
+                        return text(format!("{report}error: cannot write {lp}: {e}"), true);
+                    }
                 }
                 let abs = std::fs::canonicalize(&path).map(|p| p.display().to_string()).unwrap_or(path);
                 report.push_str(&format!("saved {abs}\n"));

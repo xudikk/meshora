@@ -1,5 +1,5 @@
 // Neon shop cash counter, 3.0 x 1.03 x 0.9 m: fluted front, quartz top,
-// gold coin badges with a raised "$", glass display on top, pink underglow.
+// gold coin badges with a raised "$", glass display with chrome posts on top, pink underglow.
 set name = "shop_counter"
 satin  = plastic(color: #151517, rough: 0.55)
 flute  = wood(color: #1d1d20, color2: #111113, rough: 0.5)
@@ -9,6 +9,7 @@ ink    = metal(color: #2a1f08, rough: 0.4)
 pink   = neon(#ff2bd6, glow: 5)
 vglass = glass(#e8f6fa, opacity: 0.18)
 led    = neon(#ffffff, glow: 3)
+chrome = metal(color: #d9dade, rough: 0.12)
 
 body   = box(2.9, 0.98, 0.86, round: 0.01).move(0, 0.5, 0).mat(satin)
 ribs   = cylinder(0.012, 0.9, seg: 10).move(-1.42, 0.5, 0.43).mat(flute).grain(y).array(72, 0.04, 0, 0)
@@ -18,6 +19,8 @@ dollar = text("$", size: 0.15, depth: 0.012).move(-0.9, 0.55, 0.473).mat(ink).ar
 glow   = box(2.88, 0.015, 0.015).move(0, 0.03, 0.42).mat(pink)
 vit    = box(1.6, 0.28, 0.45).move(-0.55, 1.17, -0.12).mat(vglass)
 frame  = box(1.62, 0.015, 0.47).move(-0.55, 1.317, -0.12).mat(satin)
+// chrome corner posts make the glass case readable from any side
+post   = box(0.012, 0.28, 0.012).move(-1.344, 1.17, -0.339).mat(chrome).array(2, 1.588, 0, 0).array(2, 0, 0, 0.438)
 strip  = box(1.5, 0.008, 0.015).move(-0.55, 1.305, -0.12).mat(led)
 sign   = text("KASSA", size: 0.07, depth: 0.008).move(0.9, 0.86, 0.448).mat(pink)
-export body, ribs, top, coin, dollar, glow, vit, frame, strip, sign
+export body, ribs, top, coin, dollar, glow, vit, frame, post, strip, sign

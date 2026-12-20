@@ -51,13 +51,21 @@ and error messages that point to the line and suggest the fix (`unknown method '
   reads the script from stdin and prints one JSON line. `llms.txt` holds the full reference.
 - **Light output:** JPEG textures, identical maps stored once, automatic circle and rounding
   resolution, booleans that only touch faces near the cut, no stored tangents (viewers compute them;
-  `set tangents = on` adds them). Output passes the Khronos glTF validator with 0 errors.
+  `set tangents = on` adds them), faces buried inside other parts removed. Output passes the
+  Khronos glTF validator with 0 errors.
+- **Web profile:** `--web` writes about half the size for three.js (16-bit geometry, meshopt
+  compression, see-through glass); `--lod 2` adds two low-detail files; `--merge` makes one mesh
+  so many copies render with one draw call per material. Godot keeps the full profile.
 
-| Example | Size | Triangles | Build |
+| Example | Full (Godot) | Web (three.js) | Web LOD 2 |
 |---|---|---|---|
-| Gaming chair | 1.0 MB (0.1.0: 4.9 MB) | 15 820 (23 916) | 0.7 s (2.8 s) |
-| Sofa | 0.8 MB (3.1 MB) | 11 776 | 0.4 s (1.5 s) |
-| Desk with cut holes | 0.2 MB (0.7 MB) | 3 664 (12 124) | 0.5 s (1.1 s) |
+| Gaming chair, 1.30 m, leather photo texture | 975 KB | 408 KB | 182 KB |
+| Drinks fridge with cans and bottles | 913 KB | 407 KB | 190 KB |
+| Bookshelf with books | 974 KB | 544 KB | 157 KB |
+| Sofa, fabric photo texture | 664 KB | 414 KB | 72 KB |
+| PC case with fans and glass | 648 KB | 343 KB | 126 KB |
+
+Before the web profile the same chair was 1.13 MB (0.1.0: 4.9 MB).
 
 An agent needs about 530 tokens (tool list plus one build) to make its first model, down from
 about 2 250 with the five tools of 0.1.0.
