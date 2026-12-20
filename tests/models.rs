@@ -64,6 +64,19 @@ fn bars_between_points() {
 }
 
 #[test]
+fn cushions_and_deformers() {
+    let s = ok("c = cushion(0.5, 0.1, 0.4).mat(leather())\nexport c");
+    let sz = &s["size_m"];
+    assert!((sz[0].as_f64().unwrap() - 0.5).abs() < 0.01 && (sz[1].as_f64().unwrap() - 0.1).abs() < 0.01);
+    // a 40 degree bend of a flat 1 m panel pulls its ends forward
+    let b = ok("p = box(1, 0.5, 0.02).bend(40, along: x, toward: z).mat(plastic())\nexport p");
+    assert!(b["size_m"][2].as_f64().unwrap() > 0.08, "bend should give the panel depth");
+    let t = ok("t = box(1, 1, 1).taper(0.5).mat(plastic())\nexport t");
+    assert!((t["size_m"][0].as_f64().unwrap() - 1.0).abs() < 0.01);
+    assert!(err("p = box(1, 1, 1).bend(20, along: y, toward: y)").contains("different axes"));
+}
+
+#[test]
 fn errors_point_to_the_fix() {
     assert!(err("a = boks(1, 1, 1)").contains("Did you mean 'box'"));
     assert!(err("a = box(1, 1, 1).mov(0, 1, 0)").contains("Did you mean 'move'"));

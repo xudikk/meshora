@@ -484,6 +484,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("torus(r, thick, seg: auto, seg2: auto)", "ring in the XZ plane; thick = tube radius"),
     ("capsule(r, h, seg: auto)", "pill along Y, h = total height"),
     ("plane(w, d)", "flat quad facing up"),
+    ("cushion(w, h, d, soft: 0.35, seg: 32)", "padded pillow filling a w x h x d box: seat pads, head and lumbar pillows, mattresses (soft 0.1 boxy .. 1 round)"),
     ("wedge(w, h, d)", "ramp: right-triangle prism, slope faces +Z"),
     ("prism(sides, r, h)", "flat-sided column along Y (hexagon etc.)"),
     ("extrude(points, depth, round: 0, seg: 4, smooth: 30)", "2D profile [[x,y],...] in the XY plane pushed along Z, centered; round = soft edge radius (cushions, backrests)"),
@@ -513,6 +514,8 @@ pub const METHODS: &[(&str, &str)] = &[
     (".radial(count, axis: y, angle: 360)", "copies rotated around an axis through the origin"),
     (".mat(material)", "assign a material (alias .paint)"),
     (".grain(axis)", "texture direction: make wood grain / brushing run along x, y or z"),
+    (".bend(angle, along: y, toward: z)", "curve the shape: points spread along one axis bend toward another (curved backrests, wrap-around wings, arches)"),
+    (".taper(scale, along: y)", "narrow (or widen) the shape toward the + end of an axis: scale is the size there relative to the - end"),
     (".smooth(angle: 30) / .flat()", "recompute normals: smooth below angle, hard above"),
     (".cut(b) .join(b) .keep(b)", "boolean difference / union / intersection"),
     (".subdivide(levels: 1)", "smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes"),
@@ -947,6 +950,13 @@ impl Ctx {
                 let mid = (p0 + p1) * 0.5;
                 mesh(base.transformed(&rot.then(M4::translate(mid))))
             }
+            "cushion" | "pillow" => {
+                a.check_named(&["w", "h", "d", "soft", "seg"])?;
+                let (w, h, d) = (a.positive(0, "w")?, a.positive(1, "h")?, a.positive(2, "d")?);
+                let soft = a.num_or(3, "soft", 0.35)?;
+                let seg = a.num_or(4, "seg", 32.0)?.round().clamp(8.0, 96.0) as usize;
+                mesh(prim::cushion(w, h, d, soft, seg))
+            }
             "sweep" => {
                 a.check_named(&["profile", "path", "closed", "twist", "scale", "smooth", "caps"])?;
                 let prof = a.get(0, "profile").ok_or(Error { line: at.0, col: at.1, msg: "sweep: missing profile (2D points, e.g. circle(0.02))".into() })?;
@@ -1135,6 +1145,69 @@ impl Ctx {
                     r.merge(&mirrored);
                     out(r)
                 }
+            }
+            "bend" => {
+                a.check_named(&["angle", "along", "toward"])?;
+                let ang = a.num(0, "angle")?;
+                let al = match a.get(1, "along") { None => 1, v => self.axis(v, at, "bend")? };
+                let tw = match a.get(2, "toward") { None => if al == 2 { 1 } else { 2 }, v => self.axis(v, at, "bend")? };
+                if al == tw {
+                    return err(at, ".bend: along and toward must be different axes, e.g. .bend(20, along: y, toward: z)");
+                }
+                if ang.abs() < 1e-9 {
+                    return out((*m).clone());
+                }
+                let (lo, hi) = m.bounds();
+                let (s0, s1) = (lo.get(al), hi.get(al));
+                let len = (s1 - s0).max(1e-9);
+                let r = len / ang.to_radians();
+                let mid = 0.5 * (s0 + s1);
+                let pieces = (ang.abs() / 3.0).ceil().clamp(4.0, 64.0) as usize;
+                let mut o = m.slice(al, pieces);
+                for t in o.tris.iter_mut() {
+                    for v in t.v.iter_mut() {
+                        let (s, d) = (v.p.get(al) - mid, v.p.get(tw));
+                        let ph = s / r;
+                        let k = (r - d) / r;
+                        v.p.set(al, mid + (r - d) * ph.sin());
+                        v.p.set(tw, r - (r - d) * ph.cos());
+                        let (ns, nd) = (v.n.get(al) / if k.abs() < 1e-9 { 1e-9 } else { k }, v.n.get(tw));
+                        v.n.set(al, ns * ph.cos() - nd * ph.sin());
+                        v.n.set(tw, ns * ph.sin() + nd * ph.cos());
+                        v.n = v.n.norm();
+                    }
+                }
+                out(o)
+            }
+            "taper" => {
+                a.check_named(&["scale", "along"])?;
+                let sc = a.num(0, "scale")?;
+                if sc <= 0.0 {
+                    return err(at, ".taper: scale must be above 0 (1 keeps the size, 0.5 halves it at the + end)");
+                }
+                let al = match a.get(1, "along") { None => 1, v => self.axis(v, at, "taper")? };
+                let (lo, hi) = m.bounds();
+                let len = (hi.get(al) - lo.get(al)).max(1e-9);
+                let c = (lo + hi) * 0.5;
+                let mut o = (*m).clone();
+                for t in o.tris.iter_mut() {
+                    for v in t.v.iter_mut() {
+                        let f = 1.0 + (sc - 1.0) * (v.p.get(al) - lo.get(al)) / len;
+                        let df = (sc - 1.0) / len;
+                        let mut ny = v.n.get(al);
+                        for ax in 0..3 {
+                            if ax != al {
+                                let x = v.p.get(ax) - c.get(ax);
+                                ny -= x * df / f * v.n.get(ax);
+                                v.p.set(ax, c.get(ax) + x * f);
+                                v.n.set(ax, v.n.get(ax) / f);
+                            }
+                        }
+                        v.n.set(al, ny);
+                        v.n = v.n.norm();
+                    }
+                }
+                out(o)
             }
             "array" => {
                 a.check_named(&["count", "x", "y", "z"])?;

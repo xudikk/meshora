@@ -157,9 +157,9 @@ impl Material {
                 m.kind = Kind::Leather;
                 m.color = c("#5a3220");
                 m.rough = 0.5;
-                m.detail = 36.0;
+                m.detail = 90.0;
                 m.size = 0.12;
-                m.bump = 0.7;
+                m.bump = 0.3;
             }
             "fabric" => {
                 m.kind = Kind::Fabric;

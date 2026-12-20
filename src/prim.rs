@@ -129,6 +129,32 @@ pub fn sphere(r: f64, seg: usize) -> Mesh {
     finish(m, 0)
 }
 
+/// Soft pillow: a superellipsoid filling a w x h x d box. `soft` near 0 gives a box with
+/// slightly rounded corners, 1 gives an ellipsoid; 0.3 to 0.5 looks like a padded cushion.
+pub fn cushion(w: f64, h: f64, d: f64, soft: f64, seg: usize) -> Mesh {
+    let e = soft.clamp(0.05, 1.0);
+    let (a, b, c) = (w / 2.0, h / 2.0, d / 2.0);
+    let seg = seg.max(8);
+    let rings = (seg / 2).max(4);
+    let sp = |x: f64, p: f64| x.signum() * x.abs().powf(p);
+    let pt = |i: usize, j: usize| -> Vertex {
+        let th = i as f64 / rings as f64 * PI;
+        let ph = j as f64 / seg as f64 * 2.0 * PI;
+        let (st, ct, sph, cph) = (th.sin(), th.cos(), ph.sin(), ph.cos());
+        let p = v3(a * sp(st, e) * sp(cph, e), b * sp(ct, e), -c * sp(st, e) * sp(sph, e));
+        let n = v3(sp(st, 2.0 - e) * sp(cph, 2.0 - e) / a, sp(ct, 2.0 - e) / b, -sp(st, 2.0 - e) * sp(sph, 2.0 - e) / c);
+        let n = if n.len() < 1e-12 { v3(0., ct.signum(), 0.) } else { n.norm() };
+        vx(p, n)
+    };
+    let mut m = Mesh::new();
+    for i in 0..rings {
+        for j in 0..seg {
+            m.quad(pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1));
+        }
+    }
+    finish(m, 0)
+}
+
 /// Cylinder / frustum / cone along Y. r1 bottom, r2 top.
 pub fn cylinder(r1: f64, r2: f64, h: f64, seg: usize, caps: bool) -> Mesh {
     let seg = seg.max(3);

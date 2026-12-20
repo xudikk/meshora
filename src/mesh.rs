@@ -147,6 +147,65 @@ impl Mesh {
         }
     }
     /// Recompute box-projected UVs in current coordinates.
+    /// Cut every triangle at evenly spaced planes across `axis`, so a later bend or other
+    /// deformation has vertices to move. Shared edges are cut at the same points, so no cracks.
+    pub fn slice(&self, axis: usize, pieces: usize) -> Mesh {
+        let (lo, hi) = self.bounds();
+        let (a0, a1) = (lo.get(axis), hi.get(axis));
+        let step = (a1 - a0) / pieces.max(1) as f64;
+        if step <= 1e-12 {
+            return self.clone();
+        }
+        let mut out = Mesh { tris: Vec::with_capacity(self.tris.len() * 4), ..self.clone() };
+        out.tris.clear();
+        for t in &self.tris {
+            let mut poly: Vec<Vertex> = t.v.to_vec();
+            let (mut tmin, mut tmax) = (f64::MAX, f64::MIN);
+            for v in &poly {
+                tmin = tmin.min(v.p.get(axis));
+                tmax = tmax.max(v.p.get(axis));
+            }
+            let k0 = ((tmin - a0) / step).floor() as i64 + 1;
+            let k1 = ((tmax - a0) / step).ceil() as i64 - 1;
+            let mut pieces_out: Vec<Vec<Vertex>> = Vec::new();
+            for k in k0..=k1 {
+                let c = a0 + k as f64 * step;
+                if c <= tmin + 1e-12 || c >= tmax - 1e-12 {
+                    continue;
+                }
+                let (mut below, mut above) = (Vec::new(), Vec::new());
+                for i in 0..poly.len() {
+                    let (p, q) = (&poly[i], &poly[(i + 1) % poly.len()]);
+                    let (dp, dq) = (p.p.get(axis) - c, q.p.get(axis) - c);
+                    if dp <= 0.0 { below.push(*p); }
+                    if dp >= 0.0 { above.push(*p); }
+                    if (dp < 0.0 && dq > 0.0) || (dp > 0.0 && dq < 0.0) {
+                        // always interpolate from the lower to the higher end so both triangles
+                        // sharing this edge compute bit-identical points
+                        let (lo_v, hi_v, dl, dh) = if dp < dq { (p, q, dp, dq) } else { (q, p, dq, dp) };
+                        let x = lo_v.lerp(hi_v, -dl / (dh - dl));
+                        below.push(x);
+                        above.push(x);
+                    }
+                }
+                if below.len() >= 3 { pieces_out.push(below); }
+                poly = above;
+                if poly.len() < 3 { break; }
+            }
+            if poly.len() >= 3 { pieces_out.push(poly); }
+            for pc in pieces_out {
+                for i in 1..pc.len() - 1 {
+                    let mut nt = t.clone();
+                    nt.v = [pc[0], pc[i], pc[i + 1]];
+                    if nt.area() > 1e-14 {
+                        out.tris.push(nt);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn reproject_uv(&mut self, grain: usize) {
         for t in self.tris.iter_mut() {
             t.wrap = [0.0; 2];
