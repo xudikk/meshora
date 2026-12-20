@@ -478,7 +478,7 @@ struct Ctx {
 pub const FUNCTIONS: &[(&str, &str)] = &[
     ("box(w, h, d, round: 0, seg: auto)", "box centered at origin; round = edge radius"),
     ("sphere(r, seg: auto)", "UV sphere"),
-    ("cylinder(r, h, top: r, seg: auto, caps: 1)", "cylinder along Y; top = top radius (frustum)"),
+    ("cylinder(r, h, top: r, seg: auto, caps: 1, round: 0)", "cylinder along Y; top = top radius (frustum); round = soft top/bottom edges"),
     ("cone(r, h, seg: auto)", "cone along Y, tip up"),
     ("tube(r, h, thick, seg: auto)", "hollow pipe along Y"),
     ("torus(r, thick, seg: auto, seg2: auto)", "ring in the XZ plane; thick = tube radius"),
@@ -491,6 +491,11 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rect(w, h, round: 0, seg: 4)", "2D profile points of a (rounded) rectangle"),
     ("circle(r, seg: auto)", "2D profile points of a circle"),
     ("ngon(sides, r)", "2D profile points of a regular polygon"),
+    ("sweep(profile, path, closed: 0, twist: 0, scale: 1, smooth: 40)", "push a 2D profile along a 3D path: pipes, rails, frames, handles, cables"),
+    ("loft([section, ...], [height, ...], smooth: 1)", "skin between 2D sections stacked along Y, curved through them: bottles, vases, organic shapes"),
+    ("spline(points, seg: 8, closed: 0)", "smooth curve through points (2D or 3D) for paths and profiles"),
+    ("bezier(p0, p1, p2, p3, seg: 16)", "cubic curve from p0 to p3 with two control points"),
+    ("arc(r, from: 0, to: 90, seg: 12)", "2D points on a circular arc (degrees)"),
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
     ("sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)", "math helpers; pi is defined"),
@@ -508,6 +513,7 @@ pub const METHODS: &[(&str, &str)] = &[
     (".grain(axis)", "texture direction: make wood grain / brushing run along x, y or z"),
     (".smooth(angle: 30) / .flat()", "recompute normals: smooth below angle, hard above"),
     (".cut(b) .join(b) .keep(b)", "boolean difference / union / intersection"),
+    (".subdivide(levels: 1)", "smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes"),
     (".ground()", "move so the lowest point sits on y = 0"),
     (".center()", "move so the bounding box is centered on the origin"),
 ];
@@ -544,12 +550,12 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 const FN_NAMES: &[&str] = &[
     "box", "sphere", "cylinder", "cone", "tube", "torus", "capsule", "plane", "wedge", "prism", "extrude", "lathe", "rect", "circle", "ngon",
-    "union", "group", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
+    "union", "group", "sweep", "loft", "spline", "bezier", "arc", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
     "chrome", "concrete", "marble", "rubber", "glass", "neon", "emissive", "brick", "tiles",
 ];
 const METHOD_NAMES: &[&str] = &[
     "move", "at", "rotate", "scale", "mirror", "flip", "array", "radial", "mat", "paint", "grain", "smooth", "flat", "cut", "join", "keep",
-    "ground", "center",
+    "ground", "center", "subdivide",
 ];
 
 /// Evaluated call arguments with positional + named lookup.
@@ -616,6 +622,35 @@ fn points(v: &Value, at: (usize, usize), what: &str) -> Result<Vec<[f64; 2]>, Er
         }
     }
     Ok(out)
+}
+
+/// Points as 3D (2D points get z = 0).
+fn points3(v: &Value, at: (usize, usize), what: &str) -> Result<Vec<V3>, Error> {
+    let list = match v {
+        Value::List(l) => l,
+        _ => return err(at, format!("{what}: points must be a list like [[0,0,0], [0,1,0], [1,1,0]]")),
+    };
+    let mut out = Vec::new();
+    for p in list {
+        match p {
+            Value::List(c) if c.len() == 2 || c.len() == 3 => {
+                let mut q = [0.0; 3];
+                for (i, x) in c.iter().enumerate() {
+                    match x {
+                        Value::Num(n) => q[i] = *n,
+                        _ => return err(at, format!("{what}: each point must hold numbers")),
+                    }
+                }
+                out.push(v3(q[0], q[1], q[2]));
+            }
+            _ => return err(at, format!("{what}: each point must be [x, y] or [x, y, z]")),
+        }
+    }
+    Ok(out)
+}
+
+fn pts3_value(p: Vec<V3>) -> Value {
+    Value::List(p.into_iter().map(|q| Value::List(vec![Value::Num(q.x), Value::Num(q.y), Value::Num(q.z)])).collect())
 }
 
 fn pts_value(p: Vec<[f64; 2]>) -> Value {
@@ -761,12 +796,19 @@ impl Ctx {
                 mesh(prim::wrap_uv(prim::sphere(r, s), prim::Wrap::Sphere, r))
             }
             "cylinder" => {
-                a.check_named(&["r", "h", "top", "seg", "caps"])?;
+                a.check_named(&["r", "h", "top", "seg", "caps", "round"])?;
                 let r = a.num(0, "r")?;
                 let h = a.positive(1, "h")?;
                 let top = a.num_or(2, "top", r)?;
                 let s = segs(a.num_or(3, "seg", auto(r.max(top)))?);
                 let caps = a.num_or(4, "caps", 1.0)? > 0.0;
+                let round = a.num_or(5, "round", 0.0)?;
+                if round > 0.0 {
+                    if (top - r).abs() > 1e-9 {
+                        return err(at, "cylinder: round works only when top equals r");
+                    }
+                    return mesh(prim::rounded_cylinder(r, h, round, s));
+                }
                 mesh(prim::wrap_uv(prim::cylinder(r, top, h, s, caps), prim::Wrap::Cylinder, r.max(top)))
             }
             "cone" => {
@@ -867,6 +909,76 @@ impl Ctx {
                 a.check_named(&["sides", "r"])?;
                 let n = a.num(0, "sides")?.round().max(3.0) as usize;
                 Ok(pts_value(prim::regular_polygon(n, a.positive(1, "r")?)))
+            }
+            "sweep" => {
+                a.check_named(&["profile", "path", "closed", "twist", "scale", "smooth", "caps"])?;
+                let prof = a.get(0, "profile").ok_or(Error { line: at.0, col: at.1, msg: "sweep: missing profile (2D points, e.g. circle(0.02))".into() })?;
+                let prof = points(&prof, at, "sweep profile")?;
+                let path = a.get(1, "path").ok_or(Error { line: at.0, col: at.1, msg: "sweep: missing path (3D points, e.g. spline([[0,0,0],[0,1,0],[1,1,0]]))".into() })?;
+                let path = points3(&path, at, "sweep path")?;
+                let o = crate::sweep::SweepOpts {
+                    closed: a.num_or(2, "closed", 0.0)? > 0.0,
+                    twist: a.num_or(3, "twist", 0.0)?,
+                    scale_end: a.num_or(4, "scale", 1.0)?,
+                    smooth: a.num_or(5, "smooth", 40.0)?,
+                    caps: a.num_or(6, "caps", 1.0)? > 0.0,
+                };
+                crate::sweep::sweep(&prof, &path, &o).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+            }
+            "loft" => {
+                a.check_named(&["sections", "heights", "caps", "smooth"])?;
+                let secs = match a.get(0, "sections") {
+                    Some(Value::List(l)) => l,
+                    _ => return err(at, "loft: first argument is a list of 2D sections, e.g. [circle(0.2), rect(0.3, 0.3)]"),
+                };
+                let mut sections = Vec::new();
+                for s in &secs {
+                    sections.push(points(s, at, "loft section")?);
+                }
+                let hs = match a.get(1, "heights") {
+                    Some(Value::List(l)) => l,
+                    _ => return err(at, "loft: second argument is a list of heights, one per section, e.g. [0, 0.5, 1]"),
+                };
+                let mut heights = Vec::new();
+                for h in &hs {
+                    match h {
+                        Value::Num(n) => heights.push(*n),
+                        _ => return err(at, "loft: heights must be numbers"),
+                    }
+                }
+                let caps = a.num_or(2, "caps", 1.0)? > 0.0;
+                let smooth = a.num_or(3, "smooth", 1.0)? > 0.0;
+                crate::sweep::loft(&sections, &heights, caps, smooth).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+            }
+            "spline" => {
+                a.check_named(&["points", "seg", "closed"])?;
+                let p = a.get(0, "points").ok_or(Error { line: at.0, col: at.1, msg: "spline: missing points".into() })?;
+                let flat = matches!(&p, Value::List(l) if l.first().map(|q| matches!(q, Value::List(c) if c.len() == 2)).unwrap_or(false));
+                let p = points3(&p, at, "spline")?;
+                let seg = a.num_or(1, "seg", 8.0)?.round().clamp(1.0, 64.0) as usize;
+                let closed = a.num_or(2, "closed", 0.0)? > 0.0;
+                let out = crate::sweep::spline(&p, seg, closed);
+                Ok(if flat { pts_value(out.iter().map(|q| [q.x, q.y]).collect()) } else { pts3_value(out) })
+            }
+            "bezier" => {
+                a.check_named(&["seg"])?;
+                if a.pos.len() != 4 {
+                    return err(at, "bezier: give 4 points: start, control 1, control 2, end");
+                }
+                let all = points3(&Value::List(a.pos.clone()), at, "bezier")?;
+                let seg = a.num_or(4, "seg", 16.0)?.round().clamp(2.0, 128.0) as usize;
+                Ok(pts3_value(crate::sweep::bezier([all[0], all[1], all[2], all[3]], seg)))
+            }
+            "arc" => {
+                a.check_named(&["r", "from", "to", "seg"])?;
+                let r = a.positive(0, "r")?;
+                let from = a.num_or(1, "from", 0.0)?;
+                let to = a.num_or(2, "to", 90.0)?;
+                let seg = a.num_or(3, "seg", 12.0)?.round().clamp(1.0, 256.0) as usize;
+                Ok(pts_value((0..=seg).map(|i| {
+                    let t = (from + (to - from) * i as f64 / seg as f64).to_radians();
+                    [r * t.cos(), r * t.sin()]
+                }).collect()))
             }
             "union" | "group" => {
                 let mut acc: Option<Mesh> = None;
@@ -1063,6 +1175,14 @@ impl Ctx {
                     };
                 }
                 out(acc)
+            }
+            "subdivide" | "subd" => {
+                let n = a.num_or(0, "levels", 1.0)?.round().clamp(1.0, 4.0) as usize;
+                let tris = m.tris.len() * 4usize.pow(n as u32);
+                if tris > 400_000 {
+                    return err(at, format!(".subdivide: {n} levels would make {tris} triangles; use fewer levels"));
+                }
+                out(crate::sweep::subdivide(&m, n))
             }
             "ground" => {
                 let (lo, _) = m.bounds();

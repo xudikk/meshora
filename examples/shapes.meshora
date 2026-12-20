@@ -1,0 +1,25 @@
+// Curves and smooth shapes: sweep, loft, spline, bezier, subdivide, rounded cylinder
+chrome = chrome()
+brass  = metal(color: #c9a14a, rough: 0.3, detail: 0)
+glazed = plastic(color: #2f7f8f, rough: 0.2)
+cloth  = fabric(color: #a84a3c, color2: #93402f)
+oak    = wood(color: oak)
+
+// handrail: tube swept along a smooth path
+rail_path = spline([[-0.5, 0, 0], [-0.3, 0.5, 0], [0.2, 0.6, 0.1], [0.5, 1.0, 0]], seg: 12)
+rail  = sweep(circle(0.025), rail_path).mat(chrome).move(-1.6, 0, 0)
+
+// twisted bar and a closed ring
+bar   = sweep(rect(0.06, 0.06), [[0, 0, 0], [0, 1, 0]], twist: 270).mat(brass).move(-0.8, 0, 0)
+ring  = sweep(circle(0.03), spline([[0.25, 0, 0], [0, 0, 0.25], [-0.25, 0, 0], [0, 0, -0.25]], closed: 1), closed: 1).mat(brass).move(-0.8, 0.03, 0.6)
+
+// vase: loft from circle to rounded square to circle
+vase  = loft([circle(0.12), rect(0.3, 0.3, round: 0.05), circle(0.09), circle(0.12)], [0, 0.3, 0.6, 0.7]).mat(glazed)
+
+// cushion: rounded box smoothed by subdivision
+cushion = box(0.5, 0.14, 0.5, round: 0.05).subdivide(1).mat(cloth).move(0.8, 0.07, 0)
+
+// stool: rounded cylinder seat on swept legs
+seat  = cylinder(0.18, 0.05, round: 0.02).move(1.6, 0.47, 0).mat(oak)
+leg   = sweep(circle(0.015), bezier([0.15, 0, 0], [0.12, 0.2, 0], [0.1, 0.3, 0], [0.08, 0.45, 0])).mat(chrome).radial(4).move(1.6, 0, 0)
+export rail, bar, ring, vase, cushion, seat, leg

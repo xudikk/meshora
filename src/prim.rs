@@ -221,6 +221,10 @@ pub fn plane(w: f64, d: f64) -> Mesh {
 }
 
 /// Signed area of a 2D polygon (positive = counter-clockwise).
+pub fn signed_area(p: &[[f64; 2]]) -> f64 {
+    area2(p)
+}
+
 fn area2(p: &[[f64; 2]]) -> f64 {
     let mut a = 0.0;
     for i in 0..p.len() {
@@ -277,6 +281,10 @@ pub fn triangulate(p: &[[f64; 2]]) -> Vec<[usize; 3]> {
         out.push([idx[0], idx[1], idx[2]]);
     }
     out
+}
+
+pub fn dedup_points(pts: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    dedup2(pts)
 }
 
 fn dedup2(pts: &[[f64; 2]]) -> Vec<[f64; 2]> {
@@ -610,4 +618,21 @@ pub fn wrap_uv(mut m: Mesh, kind: Wrap, r: f64) -> Mesh {
         };
     }
     m
+}
+
+/// Cylinder with rounded top and bottom edges (radius `round`), built as a lathe.
+pub fn rounded_cylinder(r: f64, h: f64, round: f64, seg: usize) -> Mesh {
+    let rr = round.min(r * 0.999).min(h / 2.0 * 0.999).max(0.0);
+    let q = 4;
+    let mut prof = vec![[0.0, -h / 2.0]];
+    for i in 0..=q {
+        let a = -PI / 2.0 + i as f64 / q as f64 * PI / 2.0;
+        prof.push([r - rr + rr * a.cos(), -h / 2.0 + rr + rr * a.sin()]);
+    }
+    for i in 0..=q {
+        let a = i as f64 / q as f64 * PI / 2.0;
+        prof.push([r - rr + rr * a.cos(), h / 2.0 - rr + rr * a.sin()]);
+    }
+    prof.push([0.0, h / 2.0]);
+    wrap_uv(lathe(&prof, seg, 360.0, 50.0).unwrap_or_default(), Wrap::Cylinder, r)
 }

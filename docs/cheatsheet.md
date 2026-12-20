@@ -1,8 +1,8 @@
 Meshora script -> textured .glb (Godot, three.js, Blender). Meters, Y up, front = +Z, shapes start centered on the origin. One statement per line.
 name = expr | export a, b | set quality = low|medium|high | comments: //
-Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2) cone(r,h) tube(r,h,thick) torus(r,thick) capsule(r,h) plane(w,d) wedge(w,h,d) prism(sides,r,h) extrude(points,depth, round:r) lathe([[r,y],...])
-2D points: rect(w,h, round:r) circle(r) ngon(n,r) or [[x,y],...]
-Methods: .move(x,y,z) .rotate(x,y,z) degrees .scale(s) .mirror(x) adds a mirrored copy .flip(x) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .ground() .center()
+Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2) cone(r,h) tube(r,h,thick) torus(r,thick) capsule(r,h) plane(w,d) wedge(w,h,d) prism(sides,r,h) extrude(points,depth, round:r) lathe([[r,y],...]) sweep(profile, path, twist:deg) loft([sections],[heights])
+Points: rect(w,h, round:r) circle(r) ngon(n,r) arc(r,from,to) spline(pts) bezier(p0,p1,p2,p3) or [[x,y(,z)],...]
+Methods: .move(x,y,z) .rotate(x,y,z) degrees .scale(s) .mirror(x) adds a mirrored copy .flip(x) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .subdivide(1) .ground() .center()
 Combine: a + b | cut: a - b | overlap: a & b | true union: union(a,b)
 Materials: wood leather fabric metal chrome plastic rubber concrete marble brick tiles glass neon plain; first argument is the color, options rough metal size detail glow opacity. Units: 5cm, 12mm.
 Example:

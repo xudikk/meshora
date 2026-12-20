@@ -1,8 +1,8 @@
 Meshora script -> textured .glb (Godot, three.js, Blender). Meters, Y up, front = +Z, shapes start centered on the origin. One statement per line.
 name = expr | export a, b | set quality = low|medium|high | comments: //
-Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2) cone(r,h) tube(r,h,thick) torus(r,thick) capsule(r,h) plane(w,d) wedge(w,h,d) prism(sides,r,h) extrude(points,depth, round:r) lathe([[r,y],...])
-2D points: rect(w,h, round:r) circle(r) ngon(n,r) or [[x,y],...]
-Methods: .move(x,y,z) .rotate(x,y,z) degrees .scale(s) .mirror(x) adds a mirrored copy .flip(x) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .ground() .center()
+Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2) cone(r,h) tube(r,h,thick) torus(r,thick) capsule(r,h) plane(w,d) wedge(w,h,d) prism(sides,r,h) extrude(points,depth, round:r) lathe([[r,y],...]) sweep(profile, path, twist:deg) loft([sections],[heights])
+Points: rect(w,h, round:r) circle(r) ngon(n,r) arc(r,from,to) spline(pts) bezier(p0,p1,p2,p3) or [[x,y(,z)],...]
+Methods: .move(x,y,z) .rotate(x,y,z) degrees .scale(s) .mirror(x) adds a mirrored copy .flip(x) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .subdivide(1) .ground() .center()
 Combine: a + b | cut: a - b | overlap: a & b | true union: union(a,b)
 Materials: wood leather fabric metal chrome plastic rubber concrete marble brick tiles glass neon plain; first argument is the color, options rough metal size detail glow opacity. Units: 5cm, 12mm.
 Example:
@@ -63,7 +63,7 @@ export top, legs
 
 - `box(w, h, d, round: 0, seg: auto)`: box centered at origin; round = edge radius
 - `sphere(r, seg: auto)`: UV sphere
-- `cylinder(r, h, top: r, seg: auto, caps: 1)`: cylinder along Y; top = top radius (frustum)
+- `cylinder(r, h, top: r, seg: auto, caps: 1, round: 0)`: cylinder along Y; top = top radius (frustum); round = soft top/bottom edges
 - `cone(r, h, seg: auto)`: cone along Y, tip up
 - `tube(r, h, thick, seg: auto)`: hollow pipe along Y
 - `torus(r, thick, seg: auto, seg2: auto)`: ring in the XZ plane; thick = tube radius
@@ -76,6 +76,11 @@ export top, legs
 - `rect(w, h, round: 0, seg: 4)`: 2D profile points of a (rounded) rectangle
 - `circle(r, seg: auto)`: 2D profile points of a circle
 - `ngon(sides, r)`: 2D profile points of a regular polygon
+- `sweep(profile, path, closed: 0, twist: 0, scale: 1, smooth: 40)`: push a 2D profile along a 3D path: pipes, rails, frames, handles, cables
+- `loft([section, ...], [height, ...], smooth: 1)`: skin between 2D sections stacked along Y, curved through them: bottles, vases, organic shapes
+- `spline(points, seg: 8, closed: 0)`: smooth curve through points (2D or 3D) for paths and profiles
+- `bezier(p0, p1, p2, p3, seg: 16)`: cubic curve from p0 to p3 with two control points
+- `arc(r, from: 0, to: 90, seg: 12)`: 2D points on a circular arc (degrees)
 - `union(a, b, ...)`: true boolean union (removes hidden inner faces)
 - `group(a, b, ...)`: combine shapes without cutting (same as a + b)
 - `sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)`: math helpers; pi is defined
@@ -93,6 +98,7 @@ export top, legs
 - `.grain(axis)`: texture direction: make wood grain / brushing run along x, y or z
 - `.smooth(angle: 30) / .flat()`: recompute normals: smooth below angle, hard above
 - `.cut(b) .join(b) .keep(b)`: boolean difference / union / intersection
+- `.subdivide(levels: 1)`: smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes
 - `.ground()`: move so the lowest point sits on y = 0
 - `.center()`: move so the bounding box is centered on the origin
 

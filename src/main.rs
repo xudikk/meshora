@@ -11,6 +11,7 @@ mod mesh;
 mod noise;
 mod prim;
 mod render;
+mod sweep;
 
 use std::path::{Path, PathBuf};
 

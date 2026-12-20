@@ -27,8 +27,10 @@ and error messages that point to the line and suggest the fix (`unknown method '
 
 ## Features
 
-- **Shapes:** box (with rounded edges), sphere, cylinder / frustum, cone, tube, torus, capsule,
-  plane, wedge, prism, `extrude` of any 2D profile (with soft rounded edges), `lathe` (revolve).
+- **Shapes:** box (with rounded edges), sphere, cylinder (rounded edges, frustum), cone, tube, torus,
+  capsule, plane, wedge, prism, `extrude` of any 2D profile (with soft rounded edges), `lathe`
+  (revolve), `sweep` (a profile along a 3D path, with twist and taper), `loft` (smooth skin through
+  stacked sections) and `.subdivide()` smoothing. Paths from `spline`, `bezier` and `arc`.
 - **Placement:** move, rotate, scale, mirror, flip, linear `array`, `radial` copies, ground, center.
 - **Booleans:** `a - b` cut, `a & b` intersect, `union(a, b)`, built on a BSP solid modeler.
 - **Materials (the strong part):** 14 presets: wood (rings, pores, planks), leather, fabric weave,
@@ -56,6 +58,8 @@ An agent needs about 530 tokens (tool list plus one build) to make its first mod
 about 2 250 with the five tools of 0.1.0.
 
 ![Material presets](docs/images/materials.png)
+
+![Sweep, loft, subdivision](docs/images/shapes.png)
 
 ## Install
 
@@ -102,9 +106,9 @@ JPEG encoding uses the `jpeg-encoder` crate, which is based in part on the work 
 ## Status
 
 Version 0.2, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
-wrapped UVs; flat parts use world-scale box projection. Known limits: no general edge bevel yet
-(use `round:` on boxes and extrusions), heavy booleans with large spheres take close to a second.
-Planned: sweep along a path, loft, subdivision, KTX2 textures, a WASM build.
+wrapped UVs; flat parts use world-scale box projection. Known limits: no general edge bevel on
+arbitrary meshes (use `round:` on boxes, cylinders and extrusions, or `.subdivide()`), heavy booleans
+with large spheres take close to a second. Planned: KTX2 textures, a WASM build.
 
 ## License
 
