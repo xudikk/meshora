@@ -2,7 +2,7 @@
 // tempered-glass side, three 120 mm ARGB intake fans, tower cooler, GPU, RAM, PSU shroud.
 set name = "pc_case"
 steel  = metal(color: #141416, rough: 0.5)
-meshm  = fabric(color: #0e0e10, rough: 0.8, opacity: 0.7)
+meshm  = fabric(color: #0e0e10, rough: 0.8, opacity: 0.45)
 glassm = glass(#e3eaee, opacity: 0.06)
 pcb    = plastic(color: #121a16, rough: 0.7)
 plast  = plastic(color: #18181a, rough: 0.5)
@@ -18,7 +18,8 @@ strip  = neon(#ffffff, glow: 2)
 // chassis: shell open on the glass side, mesh front and top, rubber feet
 outer  = box(0.23, 0.47, 0.45, round: 0.006).move(0, 0.255, 0)
 cavity = box(0.22, 0.45, 0.43).move(0.02, 0.255, 0)
-shell  = (outer - cavity).mat(steel)
+opening = box(0.19, 0.42, 0.05).move(0, 0.26, 0.22)
+shell  = (outer - cavity - opening).mat(steel)
 front  = box(0.2, 0.44, 0.006).move(0, 0.255, 0.226).mat(meshm)
 topm   = box(0.17, 0.004, 0.3).move(-0.01, 0.491, -0.03).mat(meshm)
 feet   = box(0.03, 0.02, 0.4, round: 0.006).move(0.085, 0.01, 0).mat(rubber).mirror(x)
