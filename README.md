@@ -74,6 +74,15 @@ meshora materials                        # material presets
 meshora mcp                              # MCP server on stdio
 ```
 
+### Godot
+
+Meshora models import into Godot 4 as regular `.glb` scenes with all PBR maps (base color,
+roughness / metallic / occlusion, normal, emission). For a live workflow, copy
+[`godot/addons/meshora`](godot/addons/meshora) into your project: `.meshora` scripts then import
+like models and re-import when you edit them.
+
+![The four example models rendered in Godot 4.3](docs/images/godot.jpg)
+
 ### Use from Claude / other MCP clients
 
 ```json
