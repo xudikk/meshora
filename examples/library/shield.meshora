@@ -1,0 +1,11 @@
+// Round shield - weapon
+set name = "shield"
+plank = wood(color: #8a5a32, color2: #4a2e18, planks: 6)
+iron  = metal(color: #6d7075, rough: 0.45, detail: 0.6)
+paint = plain(#8a1f1f, rough: 0.7)
+disc  = cylinder(0.32, 0.025, seg: 64).rotate(90, 0, 0).mat(plank)
+rim   = torus(0.32, 0.012, seg: 64).rotate(90, 0, 0).mat(iron)
+boss  = sphere(0.075).scale(1, 1, 0.6).move(0, 0, 0.012).mat(iron)
+band  = box(0.62, 0.05, 0.006).move(0, 0, 0.015).mat(paint)
+studs = sphere(0.01).move(0.28, 0, 0.014).mat(iron).radial(12, axis: z)
+export disc, rim, boss, band, studs

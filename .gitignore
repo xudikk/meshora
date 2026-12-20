@@ -2,3 +2,4 @@ target/
 *.glb
 /out/
 npm/pkg/
+site/dist/

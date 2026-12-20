@@ -1,0 +1,14 @@
+// Longsword - weapon
+set name = "sword"
+steel  = metal(color: #c9ccd0, rough: 0.22, detail: 1)
+gold   = metal(color: #c99a3e, rough: 0.3, detail: 0)
+grip   = leather(color: #3a2416, rough: 0.7)
+// blade: a flat diamond section that tapers to a point
+blade  = extrude([[-0.025, 0], [0.025, 0], [0.025, 0.78], [0, 0.86], [-0.025, 0.78]], 0.006, round: 2mm).mat(steel).grain(y)
+fuller = box(0.008, 0.6, 0.01).move(0, 0.38, 0).mat(steel)
+guard  = box(0.2, 0.025, 0.03, round: 0.008).move(0, -0.012, 0).mat(gold)
+tips   = sphere(0.018).move(0.1, -0.012, 0).mat(gold).mirror(x)
+handle = cylinder(0.014, 0.2, round: 3mm).move(0, -0.125, 0).mat(grip)
+wrap   = torus(0.0145, 0.002).move(0, -0.05, 0).mat(grip).array(8, 0, -0.02, 0)
+pommel = sphere(0.025).scale(1, 0.8, 1).move(0, -0.245, 0).mat(gold)
+export blade, fuller, guard, tips, handle, wrap, pommel

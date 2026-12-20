@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meshora: 3D modeling for AI agents</title>
+<meta name="description" content="Meshora turns short scripts into textured glTF models with PBR materials. Built for AI agents: MCP server, CLI, Python and npm packages, Godot plugin. Open source, MIT or Apache-2.0.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#c9e6ef,#0b3242);--card:light-dark(#ffffff,#0e3a4b);--hot:#ff2e7e;--mute:light-dark(#3d5a66,#9fc3cf)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+pre{overflow-x:auto;background:var(--soft);padding:14px 16px;border-radius:12px;font-size:14px;line-height:1.5}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.08;margin:0 0 12px}
+h1{font-size:clamp(36px,6vw,58px);font-weight:700}
+h2{font-size:clamp(26px,3.4vw,36px);font-weight:500;margin-top:8px}
+header,main,footer{max-width:1240px;margin:0 auto;padding:0 16px}
+nav{display:flex;gap:18px;align-items:center;padding:16px 0;flex-wrap:wrap}
+nav b{font:700 20px "Space Grotesk",sans-serif;margin-right:auto}
+nav a{text-decoration:none;font-weight:600}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:28px;align-items:center;padding:20px 0 40px}
+.lead{font-size:19px;color:var(--mute);max-width:52ch}
+.viewer{position:relative;height:min(60vh,520px);background:var(--soft);border-radius:18px;overflow:hidden}
+.viewer canvas{display:block;width:100%;height:100%;touch-action:none}
+.viewer .tag{position:absolute;left:14px;top:12px;background:var(--hot);color:#fff;font-weight:600;font-size:14px;padding:4px 12px;border-radius:99px}
+.viewer .load{position:absolute;right:14px;bottom:10px;font-size:13px;color:var(--mute)}
+section{padding:36px 0;border-top:2px solid var(--soft)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 18px}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:99px;border:2px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,.card:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.card{background:var(--card);border-radius:14px;overflow:hidden;cursor:pointer;border:0;padding:0;text-align:left;color:var(--ink);font:inherit}
+.card img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#dfe2e5}
+.card div{padding:10px 12px 12px}
+.card b{display:block;font-family:"Space Grotesk",sans-serif;font-size:17px}
+.card span{font-size:13px;color:var(--mute)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}
+.ref h2{font-size:24px;margin-top:28px}.ref ul{padding-left:20px}.ref li{margin:4px 0}
+footer{padding:30px 16px 50px;color:var(--mute);font-size:14px}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}.viewer{height:46vh}}
+</style>
+</head>
+<body>
+<header>
+  <nav><b>Meshora</b><a href="#gallery">Examples</a><a href="#agents">For AI agents</a><a href="#reference">Language</a><a href="https://github.com/xudikk/meshora">GitHub</a></nav>
+  <div class="hero">
+    <div>
+      <h1>Short scripts in, textured 3D models out</h1>
+      <p class="lead">Meshora is a 3D modeling engine built for AI agents. A few lines describe a model; Meshora writes a glTF file with real PBR materials (wood, leather, fabric, metal and more) that opens in Godot, three.js, Blender or any engine.</p>
+<pre><code>oak  = wood(#b98a58)
+top  = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
+legs = box(0.04, 0.72, 0.04).move(0.55, 0.36, 0.3).mat(oak).mirror(x).mirror(z)
+export top, legs</code></pre>
+<pre><code>cargo install meshora    pip install meshora    npx meshora</code></pre>
+    </div>
+    <div class="viewer" id="viewer"><span class="tag" id="vname">gaming chair</span><span class="load" id="vload"></span></div>
+  </div>
+</header>
+<main>
+  <section id="gallery">
+    <h2>Example library</h2>
+    <p>Every model below is one short script in the repository. Click a model to turn it in 3D and read its script.</p>
+    <div class="filters" id="filters"></div>
+    <div class="grid" id="grid"></div>
+    <h3 style="margin-top:28px" id="srcname">Script</h3>
+    <pre><code id="src"></code></pre>
+  </section>
+
+  <section id="agents" class="cols">
+    <div>
+      <h2>For AI agents</h2>
+      <p>Meshora ships an MCP server with two tools. The short language guide lives inside the tool description, so an agent can build its first model in one call, with a preview image back.</p>
+<pre><code>{ "mcpServers": { "meshora": {
+    "command": "npx", "args": ["-y", "meshora", "mcp"] } } }</code></pre>
+      <p>Headless: <code>meshora build - --json</code> reads a script from stdin and prints one JSON line. The full reference for prompts is in <a href="llms.txt">llms.txt</a>.</p>
+    </div>
+    <div>
+      <h2>Godot, Python, Node</h2>
+      <p>Models import into Godot 4 with every map in place. The Godot plugin imports <code>.meshora</code> scripts directly and re-imports when you edit them.</p>
+<pre><code>import meshora
+meshora.save(script, "chair.glb")</code></pre>
+<pre><code>const { build } = require('meshora')
+fs.writeFileSync('chair.glb', build(script).glb)</code></pre>
+    </div>
+  </section>
+
+  <section id="reference" class="ref">
+    <div id="refbody"><p>Loading the language reference...</p></div>
+  </section>
+</main>
+<footer>Meshora by Xudoyberdi Egamberdiyev. Free for any use, including commercial: MIT or Apache-2.0. JPEG encoding is based in part on the work of the Independent JPEG Group.</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+{
+const el = document.getElementById('viewer');
+const r = new THREE.WebGLRenderer({antialias: true, alpha: true});
+r.setPixelRatio(Math.min(devicePixelRatio, 2));
+r.toneMapping = THREE.ACESFilmicToneMapping;
+r.shadowMap.enabled = true;
+el.prepend(r.domElement);
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-2, 4, 3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({opacity: 0.22}));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+const cam = new THREE.PerspectiveCamera(32, 1, 0.01, 500);
+const ctl = new OrbitControls(cam, r.domElement); ctl.enableDamping = true;
+let obj = null;
+new ResizeObserver(() => { const w = el.clientWidth, h = el.clientHeight; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }).observe(el);
+(function loop() { ctl.update(); r.render(scene, cam); requestAnimationFrame(loop); })();
+const loader = new GLTFLoader();
+const vload = document.getElementById('vload');
+function show(name) {
+  document.getElementById('vname').textContent = name.replace(/_/g, ' ');
+  vload.textContent = 'loading...';
+  loader.load(`models/${name}.glb`, g => {
+    if (obj) scene.remove(obj);
+    obj = g.scene;
+    obj.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    const box = new THREE.Box3().setFromObject(obj);
+    obj.position.y -= box.min.y;
+    box.setFromObject(obj);
+    const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+    scene.add(obj);
+    const d = Math.max(s.x, s.y, s.z) * 1.9;
+    cam.position.set(c.x + d * 0.6, c.y + d * 0.45, c.z + d * 0.85);
+    ctl.target.copy(c); ctl.update();
+    vload.textContent = '';
+  }, e => { if (e.total) vload.textContent = Math.round(e.loaded / e.total * 100) + '%'; }, () => { vload.textContent = 'could not load'; });
+  fetch(`models/${name}.meshora.txt`).then(x => x.text()).then(t => {
+    document.getElementById('src').textContent = t;
+    document.getElementById('srcname').textContent = name.replace(/_/g, ' ') + ' script';
+  });
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+fetch('models/index.json').then(x => x.json()).then(items => {
+  const cats = ['all', ...new Set(items.map(i => i.category))];
+  const filters = document.getElementById('filters');
+  filters.innerHTML = cats.map(c => `<button data-c="${esc(c)}" aria-pressed="${c === 'all'}">${esc(c)}</button>`).join('');
+  const grid = document.getElementById('grid');
+  const draw = cat => {
+    grid.innerHTML = items.filter(i => cat === 'all' || i.category === cat).map(i =>
+      `<button class="card" data-n="${esc(i.name)}"><img src="models/${esc(i.name)}.png" alt="${esc(i.name.replace(/_/g, ' '))}" loading="lazy"><div><b>${esc(i.name.replace(/_/g, ' '))}</b><span>${esc(i.triangles.toLocaleString('en'))} triangles, ${esc(i.kb)} KB, ${esc(i.size.join(' x '))} m</span></div></button>`).join('');
+  };
+  draw('all');
+  filters.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; for (const x of filters.children) x.setAttribute('aria-pressed', x === b); draw(b.dataset.c); });
+  grid.addEventListener('click', e => { const b = e.target.closest('.card'); if (!b) return; show(b.dataset.n); el.scrollIntoView({behavior: 'smooth', block: 'center'}); });
+  show(items.some(i => i.name === 'gaming_chair') ? 'gaming_chair' : items[0].name);
+});
+fetch('reference.md').then(x => x.text()).then(md => { document.getElementById('refbody').innerHTML = window.marked ? marked.parse(md) : '<pre>' + esc(md) + '</pre>'; });
+}
+</script>
+</body>
+</html>

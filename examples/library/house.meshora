@@ -1,0 +1,19 @@
+// Small house - building
+set name = "house"
+brick = brick(color: #a04a32)
+roof  = tiles(color: #5a2e24, color2: #3a1e18, detail: 10)
+wood  = wood(color: #6a4628, color2: #3e2814)
+glass = glass(#cfe6f0)
+stone = concrete(#8a8780)
+walls = box(6, 3, 5).move(0, 1.5, 0).mat(brick)
+door  = box(1.0, 2.1, 0.4).move(0, 1.05, 2.5)
+win   = box(1.2, 1.0, 0.4).move(1.8, 1.7, 2.5).mirror(x)
+side  = box(0.4, 1.0, 1.2).move(3, 1.7, 0).mirror(x)
+walls = walls - door - win - side
+panes = box(1.2, 1.0, 0.03).move(1.8, 1.7, 2.35).mat(glass).mirror(x) + box(0.03, 1.0, 1.2).move(2.85, 1.7, 0).mat(glass).mirror(x)
+leaf  = box(1.0, 2.1, 0.06).move(0, 1.05, 2.33).mat(wood).grain(y)
+gable = extrude([[-3.4, 0], [3.4, 0], [0, 2.2]], 5.8).move(0, 3, 0).mat(roof)
+chimney = box(0.6, 1.6, 0.6).move(1.8, 4.3, -1.2).mat(brick)
+base  = box(6.4, 0.3, 5.4).move(0, 0.15, 0).mat(stone)
+step  = box(1.6, 0.15, 0.6).move(0, 0.075, 2.95).mat(stone)
+export walls, panes, leaf, gable, chimney, base, step

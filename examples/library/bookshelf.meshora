@@ -1,0 +1,15 @@
+// Bookshelf with books - furniture
+set name = "bookshelf"
+oak   = wood(color: #a77a4a, color2: #5e3e22)
+cover = leather(color: #2c4a6e, rough: 0.6)
+red   = leather(color: #8a2a24, rough: 0.6)
+green = fabric(color: #3c5a3a, color2: #344f32)
+
+side  = box(0.02, 1.8, 0.32).move(0.39, 0.9, 0).mat(oak).grain(y).mirror(x)
+board = box(0.76, 0.02, 0.32).move(0, 0.02, 0).mat(oak).array(5, 0, 0.44, 0)
+back  = box(0.8, 1.8, 0.01).move(0, 0.9, -0.155).mat(oak).grain(y)
+book1 = box(0.03, 0.24, 0.22, round: 2mm).move(-0.33, 0.15, 0.02).mat(cover).array(6, 0.035, 0, 0)
+book2 = box(0.04, 0.28, 0.24, round: 2mm).move(0.05, 0.17, 0.01).mat(red).array(5, 0.045, 0, 0)
+book3 = box(0.035, 0.22, 0.2, round: 2mm).rotate(0, 0, -12).move(-0.2, 0.58, 0.02).mat(green).array(4, 0.04, 0, 0)
+book4 = box(0.03, 0.26, 0.22, round: 2mm).move(0.12, 1.04, 0.02).mat(cover).array(7, 0.033, 0, 0)
+export side, board, back, book1, book2, book3, book4

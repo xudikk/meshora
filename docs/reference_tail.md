@@ -17,3 +17,10 @@ no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` ab
 - `meshora mcp` runs an MCP server with two tools: `meshora` (script in, report + preview out,
   `save` writes the .glb) and `meshora_docs` (this reference). The short guide is inside the tool
   description, so most agents never need to call `meshora_docs`.
+
+## Examples
+
+Ready scripts to copy and change: furniture (gaming chair, sofa, desk, table, bookshelf, bed,
+floor lamp), weapons (sword, axe, shield), buildings (house, watchtower, street lantern), props
+(barrel and crate) and a material sheet: https://github.com/xudikk/meshora/tree/main/examples
+Gallery with 3D previews: https://xudikk.github.io/meshora/

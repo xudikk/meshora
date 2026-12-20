@@ -1,0 +1,11 @@
+// Floor lamp - furniture / lighting
+set name = "floor_lamp"
+brass = metal(color: #c8a050, rough: 0.28, detail: 0.4)
+shade = fabric(color: #efe6d0, color2: #e4d9c0)
+bulb  = neon(#ffd9a0, glow: 3)
+base  = cylinder(0.16, 0.03, round: 0.01).move(0, 0.015, 0).mat(brass)
+pole  = cylinder(0.012, 1.5).move(0, 0.78, 0).mat(brass)
+arm   = sweep(circle(0.01), bezier([0, 1.5, 0], [0, 1.68, 0], [0.12, 1.75, 0], [0.28, 1.72, 0])).mat(brass)
+cone  = lathe([[0.09, 0.2], [0.2, 0], [0.198, 0], [0.088, 0.2]]).move(0.3, 1.5, 0).mat(shade)
+lamp  = sphere(0.04).move(0.3, 1.6, 0).mat(bulb)
+export base, pole, arm, cone, lamp

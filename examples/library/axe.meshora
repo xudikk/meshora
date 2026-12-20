@@ -1,0 +1,12 @@
+// Battle axe - weapon
+set name = "axe"
+iron = metal(color: #8c9096, rough: 0.35, detail: 1)
+ash  = wood(color: ash, color2: #9a7d55)
+band = metal(color: #4a4a4c, rough: 0.5)
+haft = cylinder(0.017, 0.9, round: 4mm).move(0, 0.45, 0).mat(ash)
+head = extrude([[0.02, -0.04], [0.06, -0.05], [0.2, -0.12], [0.22, 0], [0.2, 0.12], [0.06, 0.05], [0.02, 0.04], [-0.06, 0.03], [-0.06, -0.03]], 0.025, round: 4mm)
+  .move(0, 0.8, 0).mat(iron)
+hole = cylinder(0.02, 0.1).rotate(0, 0, 0).move(0, 0.8, 0)
+head = head - hole
+rings = tube(0.021, 0.02, 0.005).move(0, 0.7, 0).mat(band).array(2, 0, 0.2, 0)
+export haft, head, rings

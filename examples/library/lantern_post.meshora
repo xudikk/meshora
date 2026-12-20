@@ -1,0 +1,13 @@
+// Street lantern - prop / building detail
+set name = "lantern_post"
+iron  = metal(color: #22262a, rough: 0.5, detail: 0.3)
+glow  = neon(#ffcf7a, glow: 4)
+glass = glass(#fff4dc, opacity: 0.3)
+base  = prism(8, 0.18, 0.3).move(0, 0.15, 0).mat(iron)
+post  = cylinder(0.06, 2.6, top: 0.045).move(0, 1.6, 0).mat(iron)
+ring  = torus(0.06, 0.015).move(0, 0.4, 0).mat(iron).array(3, 0, 0.9, 0)
+arm   = sweep(circle(0.02), spline([[0, 2.7, 0], [0.15, 2.95, 0], [0.45, 3.0, 0], [0.6, 2.9, 0]])).mat(iron)
+cage  = loft([ngon(6, 0.12), ngon(6, 0.17), ngon(6, 0.1)], [0, 0.22, 0.36], smooth: 0).move(0.6, 2.5, 0).mat(glass)
+top   = cone(0.2, 0.15, seg: 6).move(0.6, 2.94, 0).mat(iron)
+light = sphere(0.06).move(0.6, 2.66, 0).mat(glow)
+export base, post, ring, arm, cage, top, light

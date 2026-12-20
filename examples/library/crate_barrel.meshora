@@ -1,0 +1,12 @@
+// Barrel and crate - props
+set name = "props"
+oak   = wood(color: #9a6a3c, color2: #5a3a1e, planks: 8)
+iron  = metal(color: #3c3c3e, rough: 0.55, detail: 0.5)
+pine  = wood(color: pine, color2: #a07040, planks: 3)
+barrel = lathe([[0, 0], [0.26, 0], [0.3, 0.2], [0.32, 0.4], [0.3, 0.6], [0.26, 0.8], [0, 0.8]]).mat(oak).move(-0.5, 0, 0)
+hoops  = torus(0.295, 0.008).move(0, 0.12, 0).mat(iron).array(2, 0, 0.56, 0).move(-0.5, 0, 0)
+hoops2 = torus(0.32, 0.008).move(0, 0.4, 0).mat(iron).move(-0.5, 0, 0)
+crate  = box(0.6, 0.6, 0.6, round: 4mm).move(0.4, 0.3, 0).mat(pine)
+slats  = box(0.62, 0.06, 0.62, round: 3mm).move(0.4, 0.05, 0).mat(pine).array(2, 0, 0.5, 0)
+cross  = box(0.08, 0.8, 0.02).rotate(0, 0, 45).move(0.4, 0.3, 0.305).mat(pine).mirror(z)
+export barrel, hoops, hoops2, crate, slats, cross
