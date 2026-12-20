@@ -16,6 +16,7 @@ pub mod material;
 pub mod math;
 pub mod mcp;
 pub mod mesh;
+pub mod meshopt;
 pub mod noise;
 pub mod par;
 pub mod photo;

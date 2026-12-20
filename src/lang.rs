@@ -467,6 +467,11 @@ pub struct Scene {
     pub dirt: f64,
     /// write TANGENT attributes (viewers compute them when absent; Godot always does)
     pub tangents: bool,
+    /// web profile: 16-bit geometry (KHR_mesh_quantization), meshopt compression,
+    /// smaller textures, see-through glass for three.js; Godot needs the full profile
+    pub web: bool,
+    /// with the web profile: compress buffers with EXT_meshopt_compression
+    pub meshopt: bool,
     pub warnings: Vec<String>,
 }
 
@@ -478,6 +483,8 @@ struct Ctx {
     name: String,
     dirt: f64,
     tangents: bool,
+    web: bool,
+    meshopt: bool,
     warnings: Vec<String>,
 }
 
@@ -1447,7 +1454,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, warnings: Vec::new() };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, warnings: Vec::new() };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -1483,6 +1490,13 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                     ("dirt", Value::Num(n)) => cx.dirt = n.clamp(0.0, 1.0),
                     ("tangents", Value::Num(n)) => cx.tangents = n > 0.0,
                     ("tangents", Value::Sym(s)) | ("tangents", Value::Str(s)) => cx.tangents = matches!(s.as_str(), "on" | "yes" | "true"),
+                    ("profile", Value::Sym(s)) | ("profile", Value::Str(s)) => match s.as_str() {
+                        "web" => cx.web = true,
+                        "full" | "godot" => cx.web = false,
+                        _ => return err(pos, "profile must be web or full"),
+                    },
+                    ("meshopt", Value::Num(n)) => cx.meshopt = n > 0.0,
+                    ("meshopt", Value::Sym(s)) | ("meshopt", Value::Str(s)) => cx.meshopt = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("quality", Value::Sym(s)) | ("quality", Value::Str(s)) => match s.as_str() {
                         "low" => {
                             cx.texsize = 256;
@@ -1501,7 +1515,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         }
                         _ => return err(pos, "quality must be low, medium, high or lossless"),
                     },
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents)")),
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt)")),
                 }
             }
             Stmt::Export(items) => {
@@ -1532,5 +1546,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, warnings: cx.warnings })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, warnings: cx.warnings })
 }

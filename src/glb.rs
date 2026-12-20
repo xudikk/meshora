@@ -58,10 +58,182 @@ pub fn material_table(scene: &Scene) -> Vec<Material> {
     m
 }
 
+/// One primitive's vertex data before it is written (floats; quantized at write time).
+struct Prim {
+    node: usize,
+    gm: usize,
+    textured: bool,
+    pos: Vec<f32>,
+    nor: Vec<f32>,
+    uvs: Vec<f32>,
+    cols: Vec<u8>,
+    dirty: bool,
+    tans: Option<Vec<f32>>,
+    idx: Vec<u32>,
+    plo: [f32; 3],
+    phi: [f32; 3],
+}
+
+/// Buffer writer: plain views, or EXT_meshopt_compression views with a fallback buffer.
+struct Writer {
+    bin: Bin,
+    meshopt: bool,
+    fallback: usize,
+}
+
+impl Writer {
+    /// Vertex attribute data, `elem` bytes per vertex.
+    fn attr(&mut self, raw: &[u8], elem: usize, count: usize, stride: bool) -> usize {
+        if !self.meshopt {
+            let v = self.bin.push(raw, Some(34962));
+            if stride {
+                self.bin.views[v]["byteStride"] = json!(elem);
+            }
+            return v;
+        }
+        let enc = crate::meshopt::encode_vertices(raw, count, elem);
+        self.compressed(raw.len(), &enc, elem, count, "ATTRIBUTES", Some(34962))
+    }
+    fn index(&mut self, idx: &[u32], wide: bool) -> usize {
+        let raw: Vec<u8> = if wide { idx.iter().flat_map(|&i| i.to_le_bytes()).collect() } else { idx.iter().flat_map(|&i| (i as u16).to_le_bytes()).collect() };
+        if !self.meshopt {
+            return self.bin.push(&raw, Some(34963));
+        }
+        let enc = crate::meshopt::encode_indices(idx);
+        self.compressed(raw.len(), &enc, if wide { 4 } else { 2 }, idx.len(), "INDICES", Some(34963))
+    }
+    fn compressed(&mut self, raw_len: usize, enc: &[u8], elem: usize, count: usize, mode: &str, target: Option<u32>) -> usize {
+        while self.bin.data.len() % 4 != 0 {
+            self.bin.data.push(0);
+        }
+        let off = self.bin.data.len();
+        self.bin.data.extend_from_slice(enc);
+        let mut v = json!({
+            "buffer": 1, "byteOffset": self.fallback, "byteLength": raw_len,
+            "extensions": {"EXT_meshopt_compression": {"buffer": 0, "byteOffset": off, "byteLength": enc.len(), "byteStride": elem, "count": count, "mode": mode}}
+        });
+        if mode == "ATTRIBUTES" {
+            v["byteStride"] = json!(elem);
+        }
+        if let Some(t) = target {
+            v["target"] = json!(t);
+        }
+        self.fallback += (raw_len + 3) & !3;
+        self.bin.views.push(v);
+        self.bin.views.len() - 1
+    }
+}
+
+/// All primitives' data of one kind goes into one buffer view (fewer views, smaller
+/// JSON, better compression); accessors point into it with byteOffset.
+struct Stream {
+    key: &'static str,
+    elem: usize,
+    raw: Vec<u8>,
+    idx: Option<Vec<u32>>,
+    accs: Vec<usize>,
+}
+
+#[derive(Default)]
+struct Streams(Vec<Stream>);
+
+impl Streams {
+    fn slot(&mut self, key: &'static str, elem: usize, index: bool) -> &mut Stream {
+        if let Some(i) = self.0.iter().position(|s| s.key == key) {
+            return &mut self.0[i];
+        }
+        self.0.push(Stream { key, elem, raw: Vec::new(), idx: if index { Some(Vec::new()) } else { None }, accs: Vec::new() });
+        self.0.last_mut().unwrap()
+    }
+    fn put(&mut self, key: &'static str, elem: usize, raw: &[u8], acc: usize) -> usize {
+        let s = self.slot(key, elem, false);
+        let off = s.raw.len();
+        s.raw.extend_from_slice(raw);
+        s.accs.push(acc);
+        off
+    }
+    fn put_idx(&mut self, wide: bool, idx: &[u32], acc: usize) -> usize {
+        let s = self.slot(if wide { "idx32" } else { "idx16" }, if wide { 4 } else { 2 }, true);
+        let v = s.idx.as_mut().unwrap();
+        let off = v.len() * s.elem;
+        v.extend_from_slice(idx);
+        s.accs.push(acc);
+        off
+    }
+    fn write(self, w: &mut Writer, accessors: &mut [J]) {
+        for s in self.0 {
+            let view = match &s.idx {
+                Some(idx) => w.index(idx, s.elem == 4),
+                None => w.attr(&s.raw, s.elem, s.raw.len() / s.elem, true),
+            };
+            for a in s.accs {
+                accessors[a]["bufferView"] = json!(view);
+            }
+        }
+    }
+}
+
+fn add_ext(j: &mut J, name: &str, v: J) {
+    if !j["extensions"].is_object() {
+        j["extensions"] = json!({});
+    }
+    j["extensions"][name] = v;
+}
+
+/// Shorten floats in the JSON to 6 significant digits (accessor min/max stay exact).
+fn round_floats(v: &mut J) {
+    match v {
+        J::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                if k != "min" && k != "max" {
+                    round_floats(x);
+                }
+            }
+        }
+        J::Array(a) => a.iter_mut().for_each(round_floats),
+        J::Number(n) if n.is_f64() => {
+            let f = n.as_f64().unwrap();
+            if f != 0.0 && f.is_finite() {
+                let mag = f.abs().log10().floor() as i32;
+                let p = 10f64.powi(5 - mag);
+                let r = (f * p).round() / p;
+                if let Some(x) = serde_json::Number::from_f64(r) {
+                    *v = J::Number(x);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_ext(v: &J, out: &mut Vec<String>) {
+    match v {
+        J::Object(m) => {
+            for (k, x) in m {
+                if k == "extensions" {
+                    if let J::Object(e) = x {
+                        for n in e.keys() {
+                            if !out.contains(n) {
+                                out.push(n.clone());
+                            }
+                        }
+                    }
+                }
+                collect_ext(x, out);
+            }
+        }
+        J::Array(a) => a.iter().for_each(|x| collect_ext(x, out)),
+        _ => {}
+    }
+}
+
 pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mats = material_table(scene);
     let default_idx = mats.len() - 1;
-    let mut bin = Bin { data: Vec::new(), views: Vec::new() };
+    let web = scene.web;
+    let texsize = if web { scene.texsize.min(512) } else { scene.texsize };
+    let quality = if web && scene.quality > 0 { scene.quality.min(80) } else { scene.quality };
+    let mut w = Writer { bin: Bin { data: Vec::new(), views: Vec::new() }, meshopt: web && scene.meshopt, fallback: 0 };
     let mut accessors: Vec<J> = Vec::new();
     let mut gl_mats: Vec<J> = Vec::new();
     let mut gl_tex: Vec<J> = Vec::new();
@@ -75,7 +247,29 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mut hi = -lo;
     let mut used_names = Vec::new();
     let mut img_seen: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut prims: Vec<Prim> = Vec::new();
+    let mut node_names: Vec<String> = Vec::new();
 
+    // a grey shared photo image only pays off when two or more colours use it
+    let hash = |g: &[u8]| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        g.hash(&mut h);
+        h.finish()
+    };
+    let mut grey_uses: HashMap<u64, usize> = HashMap::new();
+    let mut seen_mats: Vec<usize> = scene.nodes.iter().flat_map(|(_, m)| m.tris.iter().map(|t| t.mat.unwrap_or(default_idx))).collect();
+    seen_mats.sort();
+    seen_mats.dedup();
+    for &mi in &seen_mats {
+        if mats[mi].has_texture() {
+            if let Some((g, _)) = &cache.get(mi, &mats[mi], texsize).grey {
+                *grey_uses.entry(hash(g)).or_default() += 1;
+            }
+        }
+    }
+
+    // pass 1: materials and per-primitive vertex data
     for (name, mesh) in &scene.nodes {
         let mut groups: Vec<(usize, Vec<&Tri>)> = Vec::new();
         for t in &mesh.tris {
@@ -85,7 +279,8 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                 None => groups.push((mi, vec![t])),
             }
         }
-        let mut prims = Vec::new();
+        let node = node_names.len();
+        let mut any = false;
         for (mi, tris) in groups {
             let m = &mats[mi];
             // material
@@ -99,14 +294,10 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                 });
                 let mut jm = json!({"name": m.name});
                 if m.has_texture() {
-                    let ts = cache.get(mi, m, scene.texsize).clone();
-                    let q = scene.quality;
-                    let mut add_img = |data: &[[u8; 3]], size: usize, quality: u8, keep: bool| -> usize {
-                        let (bytes, mime) = if q == 0 {
-                            (material::png_rgb(data, size, size), "image/png")
-                        } else {
-                            (material::jpeg_rgb(data, size, size, quality, keep), "image/jpeg")
-                        };
+                    let ts = cache.get(mi, m, texsize).clone();
+                    let q = quality;
+                    let bin = &mut w.bin;
+                    let mut add_raw = |bytes: Vec<u8>, mime: &str| -> usize {
                         // identical maps (same pattern, other color) are stored once
                         if let Some(&t) = img_seen.get(&bytes) {
                             return t;
@@ -117,9 +308,28 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         img_seen.insert(bytes, gl_tex.len() - 1);
                         gl_tex.len() - 1
                     };
+                    let mut base = [1.0, 1.0, 1.0];
+                    let a = match &ts.grey {
+                        // tinted photo: one grey image shared by every colour of it
+                        Some((g, f)) if grey_uses.get(&hash(g)).copied().unwrap_or(0) >= 2 => {
+                            base = *f;
+                            let bytes = if q == 0 { material::png_grey(g, ts.size, ts.size) } else { material::jpeg_grey(g, ts.size, ts.size, q) };
+                            add_raw(bytes, if q == 0 { "image/png" } else { "image/jpeg" })
+                        }
+                        _ => {
+                            if q == 0 { add_raw(material::png_rgb(&ts.albedo, ts.size, ts.size), "image/png") } else { add_raw(material::jpeg_rgb(&ts.albedo, ts.size, ts.size, q, false), "image/jpeg") }
+                        }
+                    };
+                    let mut add_img = |data: &[[u8; 3]], size: usize, quality: u8, keep: bool| -> usize {
+                        if q == 0 {
+                            add_raw(material::png_rgb(data, size, size), "image/png")
+                        } else {
+                            add_raw(material::jpeg_rgb(data, size, size, quality, keep), "image/jpeg")
+                        }
+                    };
                     // albedo full size; occlusion/roughness/metal at half size (smooth data);
                     // normal map full size, no chroma subsampling
-                    let a = add_img(&ts.albedo, ts.size, q, false);
+
                     let (orm_px, orm_size) = if q == 0 || ts.size < 128 { (ts.orm.clone(), ts.size) } else { (material::half(&ts.orm, ts.size), ts.size / 2) };
                     let o = add_img(&orm_px, orm_size, q, true);
                     // normal map at half size unless quality is high (>= 90) or lossless
@@ -129,7 +339,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         add_img(&material::renorm(&material::half(&ts.normal, ts.size)), ts.size / 2, q, true)
                     };
                     pbr = json!({
-                        "baseColorFactor": [1.0, 1.0, 1.0, m.opacity],
+                        "baseColorFactor": [base[0], base[1], base[2], m.opacity],
                         "metallicFactor": 1.0,
                         "roughnessFactor": 1.0,
                         "baseColorTexture": {"index": a},
@@ -145,10 +355,22 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                     let f = if emax > 1.0 { emax } else { 1.0 };
                     jm["emissiveFactor"] = json!([e[0] / f, e[1] / f, e[2] / f]);
                     if f > 1.0 {
-                        jm["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": f}});
+                        add_ext(&mut jm, "KHR_materials_emissive_strength", json!({"emissiveStrength": f}));
                     }
                 }
-                if m.is_transparent() {
+                let glass = matches!(m.kind, Kind::Glass);
+                if glass {
+                    // real glass for viewers that support it: light passes through and refracts.
+                    let tr = ((1.0 - m.opacity) / 0.85).clamp(0.0, 1.0);
+                    add_ext(&mut jm, "KHR_materials_transmission", json!({"transmissionFactor": tr}));
+                    add_ext(&mut jm, "KHR_materials_ior", json!({"ior": 1.5}));
+                }
+                if glass && web {
+                    // three.js: opaque + transmission draws see-through glass with reflections
+                    jm["pbrMetallicRoughness"]["baseColorFactor"][3] = json!(1.0);
+                    jm["doubleSided"] = json!(true);
+                } else if m.is_transparent() {
+                    // Godot ignores transmission and uses alpha blending
                     jm["alphaMode"] = json!("BLEND");
                     jm["doubleSided"] = json!(true);
                 }
@@ -223,40 +445,13 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                     hi = hi.max(v.p);
                 }
             }
+            if idx.is_empty() {
+                continue;
+            }
             let nv = pos.len() / 3;
             tri_count += idx.len() / 3;
             vert_count += nv;
-            let bp = bin.push(&f32s(&pos), Some(34962));
-            accessors.push(json!({"bufferView": bp, "componentType": 5126, "count": nv, "type": "VEC3", "min": plo, "max": phi}));
-            let ap = accessors.len() - 1;
-            let bn = bin.push(&f32s(&nor), Some(34962));
-            accessors.push(json!({"bufferView": bn, "componentType": 5126, "count": nv, "type": "VEC3"}));
-            let an = accessors.len() - 1;
-            let au = if m.has_texture() {
-                let bu = bin.push(&f32s(&uvs), Some(34962));
-                accessors.push(json!({"bufferView": bu, "componentType": 5126, "count": nv, "type": "VEC2"}));
-                accessors.len() - 1
-            } else {
-                0
-            };
-            let (ibytes, ctype): (Vec<u8>, u32) = if nv < 65536 {
-                (idx.iter().flat_map(|&i| (i as u16).to_le_bytes()).collect(), 5123)
-            } else {
-                (idx.iter().flat_map(|&i| i.to_le_bytes()).collect(), 5125)
-            };
-            let bi = bin.push(&ibytes, Some(34963));
-            accessors.push(json!({"bufferView": bi, "componentType": ctype, "count": idx.len(), "type": "SCALAR"}));
-            let ai = accessors.len() - 1;
-            let mut attrs = json!({"POSITION": ap, "NORMAL": an});
-            if dirty {
-                let bc = bin.push(&cols, Some(34962));
-                accessors.push(json!({"bufferView": bc, "componentType": 5121, "normalized": true, "count": nv, "type": "VEC4"}));
-                attrs["COLOR_0"] = json!(accessors.len() - 1);
-            }
-            if m.has_texture() {
-                attrs["TEXCOORD_0"] = json!(au);
-            }
-            if m.has_texture() && scene.tangents {
+            let tans = if m.has_texture() && scene.tangents {
                 let mut tans: Vec<f32> = Vec::with_capacity(nv * 4);
                 for (k, (tt, bb)) in tan_acc.iter().enumerate() {
                     let n = v3(nor[k * 3] as f64, nor[k * 3 + 1] as f64, nor[k * 3 + 2] as f64);
@@ -266,24 +461,155 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         t = t - n * n.dot(t);
                     }
                     let t = t.norm();
-                    let w = if n.cross(t).dot(*bb) < 0.0 { -1.0 } else { 1.0 };
-                    tans.extend_from_slice(&[t.x as f32, t.y as f32, t.z as f32, w]);
+                    let wsign = if n.cross(t).dot(*bb) < 0.0 { -1.0 } else { 1.0 };
+                    tans.extend_from_slice(&[t.x as f32, t.y as f32, t.z as f32, wsign]);
                 }
-                let bt = bin.push(&f32s(&tans), Some(34962));
-                accessors.push(json!({"bufferView": bt, "componentType": 5126, "count": nv, "type": "VEC4"}));
-                attrs["TANGENT"] = json!(accessors.len() - 1);
-            }
-            prims.push(json!({"attributes": attrs, "indices": ai, "material": gm, "mode": 4}));
+                Some(tans)
+            } else {
+                None
+            };
+            prims.push(Prim { node, gm, textured: m.has_texture(), pos, nor, uvs, cols, dirty, tans, idx, plo, phi });
+            any = true;
         }
-        if prims.is_empty() {
-            continue;
+        if any {
+            node_names.push(name.clone());
         }
-        meshes.push(json!({"name": name, "primitives": prims}));
-        nodes.push(json!({"name": name, "mesh": meshes.len() - 1}));
     }
+
+    // web: texture coordinates are stored as 16-bit fractions of each material's range,
+    // and KHR_texture_transform maps them back
+    let mut uv_range: HashMap<usize, ([f32; 2], [f32; 2])> = HashMap::new();
+    if web {
+        for p in prims.iter().filter(|p| p.textured) {
+            let e = uv_range.entry(p.gm).or_insert(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]));
+            for uv in p.uvs.chunks(2) {
+                for k in 0..2 {
+                    e.0[k] = e.0[k].min(uv[k]);
+                    e.1[k] = e.1[k].max(uv[k]);
+                }
+            }
+        }
+        for (&gm, (ulo, uhi)) in uv_range.iter_mut() {
+            for k in 0..2 {
+                if uhi[k] - ulo[k] < 1e-6 {
+                    uhi[k] = ulo[k] + 1e-6;
+                }
+            }
+            let tt = json!({"offset": [ulo[0], ulo[1]], "scale": [uhi[0] - ulo[0], uhi[1] - ulo[1]]});
+            let jm = &mut gl_mats[gm];
+            for path in [&["pbrMetallicRoughness", "baseColorTexture"][..], &["pbrMetallicRoughness", "metallicRoughnessTexture"], &["normalTexture"], &["occlusionTexture"]] {
+                let mut t = &mut *jm;
+                for k in path {
+                    t = &mut t[*k];
+                }
+                if t.is_object() {
+                    add_ext(t, "KHR_texture_transform", tt.clone());
+                }
+            }
+        }
+    }
+
+    // pass 2: write buffers, one mesh + node per scene node
+    let mut st = Streams::default();
+    for (ni, name) in node_names.iter().enumerate() {
+        let mine: Vec<&Prim> = prims.iter().filter(|p| p.node == ni).collect();
+        // web: positions as 16-bit integers; the node's translation and uniform scale
+        // turn them back into meters (KHR_mesh_quantization)
+        let (mut nlo, mut nhi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for p in &mine {
+            for k in 0..3 {
+                nlo[k] = nlo[k].min(p.plo[k]);
+                nhi[k] = nhi[k].max(p.phi[k]);
+            }
+        }
+        let ext = (0..3).map(|k| nhi[k] - nlo[k]).fold(0.0f32, f32::max);
+        let qs = if ext > 0.0 { ext as f64 / 65535.0 } else { 1.0 };
+        let mut jprims = Vec::new();
+        for p in mine {
+            let nv = p.pos.len() / 3;
+            let mut attrs = json!({});
+            if web {
+                let mut raw = Vec::with_capacity(nv * 8);
+                let (mut qlo, mut qhi) = ([u16::MAX; 3], [0u16; 3]);
+                for v in p.pos.chunks(3) {
+                    for k in 0..3 {
+                        let q = (((v[k] - nlo[k]) as f64 / qs).round()).clamp(0.0, 65535.0) as u16;
+                        qlo[k] = qlo[k].min(q);
+                        qhi[k] = qhi[k].max(q);
+                        raw.extend_from_slice(&q.to_le_bytes());
+                    }
+                    raw.extend_from_slice(&[0, 0]);
+                }
+                let off = st.put("pos", 8, &raw, accessors.len());
+                accessors.push(json!({"byteOffset": off, "componentType": 5123, "count": nv, "type": "VEC3", "min": qlo, "max": qhi}));
+                attrs["POSITION"] = json!(accessors.len() - 1);
+                let sn = |x: f32| (x.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
+                let raw: Vec<u8> = p.nor.chunks(3).flat_map(|n| [sn(n[0]), sn(n[1]), sn(n[2]), 0]).collect();
+                let off = st.put("nor", 4, &raw, accessors.len());
+                accessors.push(json!({"byteOffset": off, "componentType": 5120, "normalized": true, "count": nv, "type": "VEC3"}));
+                attrs["NORMAL"] = json!(accessors.len() - 1);
+                if p.textured {
+                    let (ulo, uhi) = uv_range[&p.gm];
+                    let raw: Vec<u8> = p
+                        .uvs
+                        .chunks(2)
+                        .flat_map(|uv| {
+                            let q = |k: usize| ((((uv[k] - ulo[k]) / (uhi[k] - ulo[k])) as f64 * 65535.0).round().clamp(0.0, 65535.0) as u16).to_le_bytes();
+                            let (a, b) = (q(0), q(1));
+                            [a[0], a[1], b[0], b[1]]
+                        })
+                        .collect();
+                    let off = st.put("uv", 4, &raw, accessors.len());
+                    accessors.push(json!({"byteOffset": off, "componentType": 5123, "normalized": true, "count": nv, "type": "VEC2"}));
+                    attrs["TEXCOORD_0"] = json!(accessors.len() - 1);
+                }
+                if let Some(t) = &p.tans {
+                    let raw: Vec<u8> = t.iter().map(|&x| sn(x)).collect();
+                    let off = st.put("tan", 4, &raw, accessors.len());
+                    accessors.push(json!({"byteOffset": off, "componentType": 5120, "normalized": true, "count": nv, "type": "VEC4"}));
+                    attrs["TANGENT"] = json!(accessors.len() - 1);
+                }
+            } else {
+                let off = st.put("pos", 12, &f32s(&p.pos), accessors.len());
+                accessors.push(json!({"byteOffset": off, "componentType": 5126, "count": nv, "type": "VEC3", "min": p.plo, "max": p.phi}));
+                attrs["POSITION"] = json!(accessors.len() - 1);
+                let off = st.put("nor", 12, &f32s(&p.nor), accessors.len());
+                accessors.push(json!({"byteOffset": off, "componentType": 5126, "count": nv, "type": "VEC3"}));
+                attrs["NORMAL"] = json!(accessors.len() - 1);
+                if p.textured {
+                    let off = st.put("uv", 8, &f32s(&p.uvs), accessors.len());
+                    accessors.push(json!({"byteOffset": off, "componentType": 5126, "count": nv, "type": "VEC2"}));
+                    attrs["TEXCOORD_0"] = json!(accessors.len() - 1);
+                }
+                if let Some(t) = &p.tans {
+                    let off = st.put("tan", 16, &f32s(t), accessors.len());
+                    accessors.push(json!({"byteOffset": off, "componentType": 5126, "count": nv, "type": "VEC4"}));
+                    attrs["TANGENT"] = json!(accessors.len() - 1);
+                }
+            }
+            if p.dirty {
+                let off = st.put("col", 4, &p.cols, accessors.len());
+                accessors.push(json!({"byteOffset": off, "componentType": 5121, "normalized": true, "count": nv, "type": "VEC4"}));
+                attrs["COLOR_0"] = json!(accessors.len() - 1);
+            }
+            let wide = nv >= 65536;
+            let off = st.put_idx(wide, &p.idx, accessors.len());
+            accessors.push(json!({"byteOffset": off, "componentType": if wide { 5125 } else { 5123 }, "count": p.idx.len(), "type": "SCALAR"}));
+            jprims.push(json!({"attributes": attrs, "indices": accessors.len() - 1, "material": p.gm, "mode": 4}));
+        }
+        meshes.push(json!({"name": name, "primitives": jprims}));
+        let mut node = json!({"name": name, "mesh": meshes.len() - 1});
+        if web {
+            node["translation"] = json!([nlo[0], nlo[1], nlo[2]]);
+            node["scale"] = json!([qs, qs, qs]);
+        }
+        nodes.push(node);
+    }
+    st.write(&mut w, &mut accessors);
     let children: Vec<usize> = (0..nodes.len()).collect();
     nodes.push(json!({"name": scene.name, "children": children}));
     let root = nodes.len() - 1;
+    let mut bin = w.bin;
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": format!("meshora {}", env!("CARGO_PKG_VERSION"))},
         "scene": 0,
@@ -300,15 +626,37 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         doc["images"] = json!(gl_img);
         doc["samplers"] = json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]);
     }
-    let uses_strength = doc["materials"].as_array().map(|a| a.iter().any(|m| m.get("extensions").is_some())).unwrap_or(false);
-    if uses_strength {
-        doc["extensionsUsed"] = json!(["KHR_materials_emissive_strength"]);
+    let mut used = Vec::new();
+    collect_ext(&doc, &mut used);
+    let mut required = Vec::new();
+    if web {
+        used.push("KHR_mesh_quantization".into());
+        required.push("KHR_mesh_quantization".to_string());
+        if used.iter().any(|e| e == "KHR_texture_transform") {
+            required.push("KHR_texture_transform".into());
+        }
+        if w.meshopt {
+            required.push("EXT_meshopt_compression".into());
+        }
+    }
+    if !used.is_empty() {
+        used.sort();
+        doc["extensionsUsed"] = json!(used);
+    }
+    if !required.is_empty() {
+        required.sort();
+        doc["extensionsRequired"] = json!(required);
     }
     while bin.data.len() % 4 != 0 {
         bin.data.push(0);
     }
     doc["buffers"] = json!([{"byteLength": bin.data.len()}]);
+    if w.meshopt {
+        doc["buffers"].as_array_mut().unwrap().push(json!({"byteLength": w.fallback, "extensions": {"EXT_meshopt_compression": {"fallback": true}}}));
+    }
+    round_floats(&mut doc);
     let mut js = serde_json::to_vec(&doc).unwrap();
+
     while js.len() % 4 != 0 {
         js.push(b' ');
     }
@@ -355,6 +703,14 @@ fn read_accessor_f32(doc: &J, bin: &[u8], idx: usize, comps: usize) -> Result<Ve
                 5121 => {
                     let x = bin[o] as f32;
                     if norm { x / 255.0 } else { x }
+                }
+                5122 => {
+                    let x = i16::from_le_bytes(bin[o..o + 2].try_into().unwrap()) as f32;
+                    if norm { (x / 32767.0).max(-1.0) } else { x }
+                }
+                5120 => {
+                    let x = bin[o] as i8 as f32;
+                    if norm { (x / 127.0).max(-1.0) } else { x }
                 }
                 _ => return Err(format!("unsupported component type {ct}")),
             };
@@ -407,9 +763,44 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
         return Err("not a .glb file".into());
     }
     let jlen = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-    let doc: J = serde_json::from_slice(&bytes[20..20 + jlen]).map_err(|e| e.to_string())?;
+    let mut doc: J = serde_json::from_slice(&bytes[20..20 + jlen]).map_err(|e| e.to_string())?;
     let bstart = 20 + jlen;
-    let bin: &[u8] = if bytes.len() > bstart + 8 { &bytes[bstart + 8..] } else { &[] };
+    let raw: &[u8] = if bytes.len() > bstart + 8 { &bytes[bstart + 8..] } else { &[] };
+    // EXT_meshopt_compression: decode compressed views and append them to a copy of the buffer
+    let mut owned: Vec<u8> = Vec::new();
+    let has_meshopt = doc["bufferViews"].as_array().map(|a| a.iter().any(|v| v["extensions"]["EXT_meshopt_compression"].is_object())).unwrap_or(false);
+    if has_meshopt {
+        owned = raw.to_vec();
+        let n = doc["bufferViews"].as_array().map(|a| a.len()).unwrap_or(0);
+        for i in 0..n {
+            let e = doc["bufferViews"][i]["extensions"]["EXT_meshopt_compression"].clone();
+            if !e.is_object() {
+                continue;
+            }
+            if e["filter"].as_str().map(|f| f != "NONE").unwrap_or(false) {
+                return Err("meshopt filters are not supported".into());
+            }
+            let off = e["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let len = e["byteLength"].as_u64().ok_or("meshopt byteLength")? as usize;
+            let count = e["count"].as_u64().ok_or("meshopt count")? as usize;
+            let stride = e["byteStride"].as_u64().ok_or("meshopt byteStride")? as usize;
+            let src = raw.get(off..off + len).ok_or("meshopt data outside the buffer")?;
+            let data = match e["mode"].as_str().unwrap_or("") {
+                "ATTRIBUTES" => crate::meshopt::decode_vertices(src, count, stride)?,
+                "INDICES" => {
+                    let idx = crate::meshopt::decode_indices(src, count)?;
+                    if stride == 2 { idx.iter().flat_map(|&x| (x as u16).to_le_bytes()).collect() } else { idx.iter().flat_map(|&x| x.to_le_bytes()).collect() }
+                }
+                m => return Err(format!("meshopt mode {m} is not supported")),
+            };
+            while owned.len() % 4 != 0 {
+                owned.push(0);
+            }
+            doc["bufferViews"][i]["byteOffset"] = json!(owned.len());
+            owned.extend_from_slice(&data);
+        }
+    }
+    let bin: &[u8] = if has_meshopt { &owned } else { raw };
     let mut materials = Vec::new();
     if let Some(ms) = doc["materials"].as_array() {
         for (i, m) in ms.iter().enumerate() {
@@ -493,5 +884,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, warnings: vec![] })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, warnings: vec![] })
 }

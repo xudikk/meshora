@@ -116,3 +116,23 @@ fn identical_texture_maps_are_shared() {
     let (k1, k2) = (one["kb"].as_u64().unwrap(), two["kb"].as_u64().unwrap());
     assert!(k2 < k1 * 2, "second leather should reuse normal and roughness maps ({k1} KB -> {k2} KB)");
 }
+
+#[test]
+fn web_profile_is_smaller_and_reads_back() {
+    let src = "oak = wood(#b98a58)\nglass1 = glass(#e8f6fa, opacity: 0.2)\nt = box(1.2, 0.04, 0.6, round: 0.01).move(0, 0.75, 0).mat(oak)\nl = cylinder(0.02, 0.73).move(0.55, 0.365, 0.25).mat(oak).array(2, -1.1, 0, 0)\ng = box(0.5, 0.3, 0.3).move(0, 0.92, 0).mat(glass1)\nexport t, l, g";
+    let full = build(src, BuildOpts::default());
+    let web = build(&format!("set profile = web\n{src}"), BuildOpts::default());
+    assert!(full.ok && web.ok);
+    let (a, b) = (full.glb.unwrap(), web.glb.unwrap());
+    assert!(b.len() * 5 < a.len() * 4, "web profile should be smaller ({} -> {} bytes)", a.len(), b.len());
+    let js = String::from_utf8_lossy(&b[20..20 + u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize]).to_string();
+    for e in ["EXT_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_transmission"] {
+        assert!(js.contains(e), "{e} missing");
+    }
+    let (sa, sb) = (meshora::glb::import(&a).unwrap(), meshora::glb::import(&b).unwrap());
+    let count = |s: &meshora::lang::Scene| s.nodes.iter().map(|(_, m)| m.tris.len()).sum::<usize>();
+    assert_eq!(count(&sa), count(&sb));
+    let (la, ha) = sa.nodes.iter().fold((f64::MAX, f64::MIN), |(l, h), (_, m)| m.tris.iter().flat_map(|t| t.v.iter()).fold((l, h), |(l, h), v| (l.min(v.p.y), h.max(v.p.y))));
+    let (lb, hb) = sb.nodes.iter().fold((f64::MAX, f64::MIN), |(l, h), (_, m)| m.tris.iter().flat_map(|t| t.v.iter()).fold((l, h), |(l, h), v| (l.min(v.p.y), h.max(v.p.y))));
+    assert!((la - lb).abs() < 1e-4 && (ha - hb).abs() < 1e-4, "bounds moved: {la}..{ha} vs {lb}..{hb}");
+}

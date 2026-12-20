@@ -383,6 +383,9 @@ pub struct TexSet {
     pub albedo: Vec<[u8; 3]>,
     pub orm: Vec<[u8; 3]>,
     pub normal: Vec<[u8; 3]>,
+    /// for a tinted photo: the same albedo as a grey (sRGB) image plus the linear
+    /// factor that multiplies it, so materials that share a photo share one image
+    pub grey: Option<(Vec<u8>, [f64; 3])>,
 }
 
 struct Sample {
@@ -630,7 +633,7 @@ fn generate_raw(m: &Material, size: usize) -> TexSet {
             ];
         }
     }
-    TexSet { size: n, albedo, orm, normal }
+    TexSet { size: n, albedo, orm, normal, grey: None }
 }
 
 /// Texture set from a photo scan: tinted to the material colour (when the script gave
@@ -642,6 +645,7 @@ fn photo_texset(m: &Material, p: &crate::photo::Photo, n: usize) -> TexSet {
     let mut orm = vec![[0u8; 3]; n * n];
     let mut normal = vec![[128u8, 128, 255]; n * n];
     let metal = (clamp(m.metal, 0.0, 1.0) * 255.0).round() as u8;
+    let mut fs = if tint { vec![0f64; n * n] } else { Vec::new() };
     for y in 0..n {
         for x in 0..n {
             let i = y * n + x;
@@ -650,6 +654,7 @@ fn photo_texset(m: &Material, p: &crate::photo::Photo, n: usize) -> TexSet {
             let out = if tint {
                 let l = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
                 let f = (l / p.mean_lum).min(3.0);
+                fs[i] = f;
                 [m.color[0] * f, m.color[1] * f, m.color[2] * f]
             } else {
                 lin
@@ -672,7 +677,43 @@ fn photo_texset(m: &Material, p: &crate::photo::Photo, n: usize) -> TexSet {
             ];
         }
     }
-    TexSet { size: n, albedo, orm, normal }
+    // grey + factor form, exact when no pixel of the tinted image clips
+    let grey = if tint {
+        // the brightest half percent may clip, as it does in the tinted image
+        let mut sorted = fs.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let fmax = sorted[((sorted.len() as f64 * 0.995) as usize).min(sorted.len() - 1)].max(1e-6);
+        let k = m.color.iter().cloned().fold(0.0, f64::max) * fmax * m.lift;
+        if k <= 1.0 {
+            let g: Vec<u8> = fs.iter().map(|&f| (lin_to_srgb((f / fmax).min(1.0)) * 255.0).round() as u8).collect();
+            Some((g, [m.color[0] * fmax * m.lift, m.color[1] * fmax * m.lift, m.color[2] * fmax * m.lift]))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    TexSet { size: n, albedo, orm, normal, grey }
+}
+
+pub fn jpeg_grey(data: &[u8], w: usize, h: usize, quality: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    let enc = jpeg_encoder::Encoder::new(&mut out, quality);
+    enc.encode(data, w as u16, h as u16, jpeg_encoder::ColorType::Luma).expect("jpeg encode");
+    out
+}
+
+pub fn png_grey(data: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+        enc.set_color(png::ColorType::Grayscale);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Best);
+        let mut wr = enc.write_header().unwrap();
+        wr.write_image_data(data).unwrap();
+    }
+    out
 }
 
 pub fn png_rgb(data: &[[u8; 3]], w: usize, h: usize) -> Vec<u8> {
