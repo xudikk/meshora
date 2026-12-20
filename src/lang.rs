@@ -1,0 +1,1143 @@
+//! The meshora modeling language: lexer, parser and evaluator.
+//!
+//! ```text
+//! oak  = wood(color: #b98a58)
+//! top  = box(1.2, 0.04, 0.7, round: 0.01).move(0, 0.74, 0).mat(oak)
+//! leg  = cylinder(0.025, 0.72).move(0.55, 0.36, 0.3).mat(oak).grain(y)
+//! legs = leg.mirror(x).mirror(z)
+//! export top, legs
+//! ```
+use crate::csg;
+use crate::material::{self, Material, Param};
+use crate::math::*;
+use crate::mesh::*;
+use crate::prim;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub struct Error {
+    pub line: usize,
+    pub col: usize,
+    pub msg: String,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "line {}:{}: {}", self.line, self.col, self.msg)
+    }
+}
+
+fn err<T>(pos: (usize, usize), msg: impl Into<String>) -> Result<T, Error> {
+    Err(Error { line: pos.0, col: pos.1, msg: msg.into() })
+}
+
+// ---------------------------------------------------------------- lexer
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Ident(String),
+    Num(f64),
+    Str(String),
+    Color(String),
+    Sym(char),
+    Newline,
+    Eof,
+}
+
+#[derive(Clone, Debug)]
+struct Token {
+    t: Tok,
+    pos: (usize, usize),
+}
+
+fn lex(src: &str) -> Result<Vec<Token>, Error> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    let (mut line, mut col) = (1usize, 1usize);
+    let mut out: Vec<Token> = Vec::new();
+    let mut depth = 0i32;
+    macro_rules! adv {
+        () => {{
+            if chars[i] == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+            i += 1;
+        }};
+    }
+    while i < chars.len() {
+        let c = chars[i];
+        let pos = (line, col);
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            while i < chars.len() && chars[i] != '\n' {
+                adv!();
+            }
+            continue;
+        }
+        if c == '\n' || c == ';' {
+            adv!();
+            if depth > 0 {
+                continue;
+            }
+            // continuation: next meaningful char is '.', or previous token is an operator
+            let mut j = i;
+            while j < chars.len() && (chars[j] == ' ' || chars[j] == '\t' || chars[j] == '\r') {
+                j += 1;
+            }
+            let next_dot = j < chars.len() && chars[j] == '.' && !(j + 1 < chars.len() && chars[j + 1].is_ascii_digit());
+            let prev_op = matches!(out.last().map(|t| &t.t), Some(Tok::Sym('+')) | Some(Tok::Sym('-')) | Some(Tok::Sym('&')) | Some(Tok::Sym(',')) | Some(Tok::Sym('=')) | Some(Tok::Sym('*')) | Some(Tok::Sym('/')));
+            if next_dot || prev_op {
+                continue;
+            }
+            if !matches!(out.last().map(|t| &t.t), Some(Tok::Newline) | None) {
+                out.push(Token { t: Tok::Newline, pos });
+            }
+            continue;
+        }
+        if c.is_whitespace() {
+            adv!();
+            continue;
+        }
+        if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit()) {
+            let st = i;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == 'e' || ((chars[i] == '-' || chars[i] == '+') && i > st && chars[i - 1] == 'e')) {
+                adv!();
+            }
+            let s: String = chars[st..i].iter().collect();
+            let mut v: f64 = s.parse().map_err(|_| Error { line: pos.0, col: pos.1, msg: format!("bad number '{s}'") })?;
+            // unit suffixes: mm, cm, m, deg
+            let st2 = i;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                adv!();
+            }
+            let suf: String = chars[st2..i].iter().collect();
+            match suf.as_str() {
+                "" | "m" | "deg" => {}
+                "cm" => v /= 100.0,
+                "mm" => v /= 1000.0,
+                _ => return err(pos, format!("unknown unit '{suf}' after number (use mm, cm, m or deg)")),
+            }
+            out.push(Token { t: Tok::Num(v), pos });
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' {
+            let st = i;
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                adv!();
+            }
+            out.push(Token { t: Tok::Ident(chars[st..i].iter().collect()), pos });
+            continue;
+        }
+        if c == '#' {
+            let st = i;
+            adv!();
+            while i < chars.len() && chars[i].is_ascii_hexdigit() {
+                adv!();
+            }
+            let s: String = chars[st..i].iter().collect();
+            if s.len() != 4 && s.len() != 7 {
+                return err(pos, format!("bad color '{s}' (use #rgb or #rrggbb)"));
+            }
+            out.push(Token { t: Tok::Color(s), pos });
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let q = c;
+            adv!();
+            let st = i;
+            while i < chars.len() && chars[i] != q && chars[i] != '\n' {
+                adv!();
+            }
+            if i >= chars.len() || chars[i] != q {
+                return err(pos, "unterminated string");
+            }
+            let s: String = chars[st..i].iter().collect();
+            adv!();
+            out.push(Token { t: Tok::Str(s), pos });
+            continue;
+        }
+        if "()[],:=.+-*/&".contains(c) {
+            if c == '(' || c == '[' {
+                depth += 1;
+            }
+            if c == ')' || c == ']' {
+                depth -= 1;
+            }
+            adv!();
+            out.push(Token { t: Tok::Sym(c), pos });
+            continue;
+        }
+        return err(pos, format!("unexpected character '{c}'"));
+    }
+    out.push(Token { t: Tok::Newline, pos: (line, col) });
+    out.push(Token { t: Tok::Eof, pos: (line, col) });
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- parser
+
+#[derive(Clone, Debug)]
+enum Expr {
+    Num(f64),
+    Str(String),
+    Color(String),
+    Ident(String),
+    List(Vec<Node>),
+    Call(String, Vec<Arg>),
+    Method(Box<Node>, String, Vec<Arg>),
+    Bin(char, Box<Node>, Box<Node>),
+    Neg(Box<Node>),
+}
+
+#[derive(Clone, Debug)]
+struct Arg {
+    name: Option<String>,
+    val: Node,
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    e: Expr,
+    pos: (usize, usize),
+}
+
+#[derive(Clone, Debug)]
+enum Stmt {
+    Assign(String, Node),
+    Export(Vec<(String, Node)>),
+    Set(String, Node),
+}
+
+struct Parser {
+    toks: Vec<Token>,
+    i: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> &Tok {
+        &self.toks[self.i].t
+    }
+    fn pos(&self) -> (usize, usize) {
+        self.toks[self.i].pos
+    }
+    fn next(&mut self) -> Token {
+        let t = self.toks[self.i].clone();
+        if self.i < self.toks.len() - 1 {
+            self.i += 1;
+        }
+        t
+    }
+    fn expect(&mut self, c: char) -> Result<(), Error> {
+        if *self.peek() == Tok::Sym(c) {
+            self.next();
+            Ok(())
+        } else {
+            err(self.pos(), format!("expected '{c}' but found {}", describe(self.peek())))
+        }
+    }
+    fn program(&mut self) -> Result<Vec<(Stmt, (usize, usize))>, Error> {
+        let mut out = Vec::new();
+        loop {
+            while *self.peek() == Tok::Newline {
+                self.next();
+            }
+            if *self.peek() == Tok::Eof {
+                break;
+            }
+            let pos = self.pos();
+            let s = self.stmt()?;
+            out.push((s, pos));
+            match self.peek() {
+                Tok::Newline | Tok::Eof => {}
+                t => return err(self.pos(), format!("unexpected {} (one statement per line)", describe(t))),
+            }
+        }
+        Ok(out)
+    }
+    fn stmt(&mut self) -> Result<Stmt, Error> {
+        let pos = self.pos();
+        if let Tok::Ident(id) = self.peek().clone() {
+            if id == "export" {
+                self.next();
+                let mut items = Vec::new();
+                loop {
+                    let p = self.pos();
+                    // name: expr  |  expr
+                    let named = matches!(self.peek(), Tok::Ident(_)) && self.toks.get(self.i + 1).map(|t| t.t == Tok::Sym(':')).unwrap_or(false);
+                    if named {
+                        let name = if let Tok::Ident(n) = self.next().t { n } else { unreachable!() };
+                        self.next();
+                        let e = self.expr()?;
+                        items.push((name, e));
+                    } else {
+                        let e = self.expr()?;
+                        let name = match &e.e {
+                            Expr::Ident(n) => n.clone(),
+                            _ => format!("part{}", p.0),
+                        };
+                        items.push((name, e));
+                    }
+                    if *self.peek() == Tok::Sym(',') {
+                        self.next();
+                        continue;
+                    }
+                    break;
+                }
+                return Ok(Stmt::Export(items));
+            }
+            if id == "set" {
+                self.next();
+                let name = match self.next().t {
+                    Tok::Ident(n) => n,
+                    t => return err(pos, format!("expected a setting name after 'set', found {}", describe(&t))),
+                };
+                if *self.peek() == Tok::Sym('=') {
+                    self.next();
+                }
+                let e = self.expr()?;
+                return Ok(Stmt::Set(name, e));
+            }
+            if self.toks.get(self.i + 1).map(|t| t.t == Tok::Sym('=')).unwrap_or(false) {
+                self.next();
+                self.next();
+                let e = self.expr()?;
+                return Ok(Stmt::Assign(id, e));
+            }
+        }
+        let e = self.expr()?;
+        let _ = e;
+        err(pos, "a line must be `name = ...`, `export name` or `set option = value`")
+    }
+    fn expr(&mut self) -> Result<Node, Error> {
+        let mut l = self.mul()?;
+        while let Tok::Sym(c @ ('+' | '-' | '&')) = *self.peek() {
+            let pos = self.pos();
+            self.next();
+            let r = self.mul()?;
+            l = Node { e: Expr::Bin(c, Box::new(l), Box::new(r)), pos };
+        }
+        Ok(l)
+    }
+    fn mul(&mut self) -> Result<Node, Error> {
+        let mut l = self.unary()?;
+        while let Tok::Sym(c @ ('*' | '/')) = *self.peek() {
+            let pos = self.pos();
+            self.next();
+            let r = self.unary()?;
+            l = Node { e: Expr::Bin(c, Box::new(l), Box::new(r)), pos };
+        }
+        Ok(l)
+    }
+    fn unary(&mut self) -> Result<Node, Error> {
+        if *self.peek() == Tok::Sym('-') {
+            let pos = self.pos();
+            self.next();
+            let e = self.unary()?;
+            return Ok(Node { e: Expr::Neg(Box::new(e)), pos });
+        }
+        self.postfix()
+    }
+    fn postfix(&mut self) -> Result<Node, Error> {
+        let mut e = self.primary()?;
+        while *self.peek() == Tok::Sym('.') {
+            self.next();
+            let pos = self.pos();
+            let name = match self.next().t {
+                Tok::Ident(n) => n,
+                t => return err(pos, format!("expected a method name after '.', found {}", describe(&t))),
+            };
+            let args = if *self.peek() == Tok::Sym('(') { self.args()? } else { Vec::new() };
+            e = Node { e: Expr::Method(Box::new(e), name, args), pos };
+        }
+        Ok(e)
+    }
+    fn args(&mut self) -> Result<Vec<Arg>, Error> {
+        self.expect('(')?;
+        let mut out = Vec::new();
+        while *self.peek() != Tok::Sym(')') {
+            let named = matches!(self.peek(), Tok::Ident(_)) && self.toks.get(self.i + 1).map(|t| t.t == Tok::Sym(':')).unwrap_or(false);
+            let name = if named {
+                let n = if let Tok::Ident(n) = self.next().t { n } else { unreachable!() };
+                self.next();
+                Some(n)
+            } else {
+                None
+            };
+            let val = self.expr()?;
+            out.push(Arg { name, val });
+            if *self.peek() == Tok::Sym(',') {
+                self.next();
+            } else if *self.peek() != Tok::Sym(')') {
+                return err(self.pos(), format!("expected ',' or ')' in argument list, found {}", describe(self.peek())));
+            }
+        }
+        self.expect(')')?;
+        Ok(out)
+    }
+    fn primary(&mut self) -> Result<Node, Error> {
+        let pos = self.pos();
+        let t = self.next();
+        let e = match t.t {
+            Tok::Num(n) => Expr::Num(n),
+            Tok::Str(s) => Expr::Str(s),
+            Tok::Color(s) => Expr::Color(s),
+            Tok::Ident(id) => {
+                if *self.peek() == Tok::Sym('(') {
+                    let a = self.args()?;
+                    Expr::Call(id, a)
+                } else {
+                    Expr::Ident(id)
+                }
+            }
+            Tok::Sym('(') => {
+                let e = self.expr()?;
+                self.expect(')')?;
+                return Ok(e);
+            }
+            Tok::Sym('[') => {
+                let mut items = Vec::new();
+                while *self.peek() != Tok::Sym(']') {
+                    items.push(self.expr()?);
+                    if *self.peek() == Tok::Sym(',') {
+                        self.next();
+                    } else if *self.peek() != Tok::Sym(']') {
+                        return err(self.pos(), format!("expected ',' or ']' in list, found {}", describe(self.peek())));
+                    }
+                }
+                self.expect(']')?;
+                Expr::List(items)
+            }
+            other => return err(pos, format!("expected a value but found {}", describe(&other))),
+        };
+        Ok(Node { e, pos })
+    }
+}
+
+fn describe(t: &Tok) -> String {
+    match t {
+        Tok::Ident(s) => format!("'{s}'"),
+        Tok::Num(n) => format!("number {n}"),
+        Tok::Str(s) => format!("string \"{s}\""),
+        Tok::Color(s) => format!("color {s}"),
+        Tok::Sym(c) => format!("'{c}'"),
+        Tok::Newline => "end of line".into(),
+        Tok::Eof => "end of file".into(),
+    }
+}
+
+// ---------------------------------------------------------------- values
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Num(f64),
+    Str(String),
+    Color([f64; 3]),
+    Mesh(Rc<Mesh>),
+    Mat(usize),
+    List(Vec<Value>),
+    Sym(String),
+}
+
+impl Value {
+    fn kind(&self) -> &'static str {
+        match self {
+            Value::Num(_) => "a number",
+            Value::Str(_) => "a string",
+            Value::Color(_) => "a color",
+            Value::Mesh(_) => "a shape",
+            Value::Mat(_) => "a material",
+            Value::List(_) => "a list",
+            Value::Sym(_) => "a name",
+        }
+    }
+}
+
+/// Result of running a script.
+pub struct Scene {
+    pub name: String,
+    pub nodes: Vec<(String, Mesh)>,
+    pub materials: Vec<Material>,
+    pub texsize: usize,
+    pub warnings: Vec<String>,
+}
+
+struct Ctx {
+    vars: HashMap<String, Value>,
+    materials: Vec<Material>,
+    texsize: usize,
+    name: String,
+    warnings: Vec<String>,
+}
+
+pub const FUNCTIONS: &[(&str, &str)] = &[
+    ("box(w, h, d, round: 0, seg: 4)", "box centered at origin; round = edge radius"),
+    ("sphere(r, seg: 32)", "UV sphere"),
+    ("cylinder(r, h, top: r, seg: 32, caps: 1)", "cylinder along Y; top = top radius (frustum)"),
+    ("cone(r, h, seg: 32)", "cone along Y, tip up"),
+    ("tube(r, h, thick, seg: 32)", "hollow pipe along Y"),
+    ("torus(r, thick, seg: 48, seg2: 16)", "ring in the XZ plane; thick = tube radius"),
+    ("capsule(r, h, seg: 32)", "pill along Y, h = total height"),
+    ("plane(w, d)", "flat quad facing up"),
+    ("wedge(w, h, d)", "ramp: right-triangle prism, slope faces +Z"),
+    ("prism(sides, r, h)", "flat-sided column along Y (hexagon etc.)"),
+    ("extrude(points, depth, round: 0, seg: 4, smooth: 30)", "2D profile [[x,y],...] in the XY plane pushed along Z, centered; round = soft edge radius (cushions, backrests)"),
+    ("lathe(points, seg: 32, angle: 360, smooth: 40)", "revolve [[radius,y],...] around Y (vases, legs, knobs)"),
+    ("rect(w, h, round: 0, seg: 4)", "2D profile points of a (rounded) rectangle"),
+    ("circle(r, seg: 32)", "2D profile points of a circle"),
+    ("ngon(sides, r)", "2D profile points of a regular polygon"),
+    ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
+    ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
+    ("sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)", "math helpers; pi is defined"),
+];
+
+pub const METHODS: &[(&str, &str)] = &[
+    (".move(x, y, z)", "translate (alias .at)"),
+    (".rotate(x, y, z)", "rotate in degrees around X, then Y, then Z"),
+    (".scale(s) / .scale(x, y, z)", "scale around the origin"),
+    (".mirror(axis)", "keep the shape and add a mirrored copy across x, y or z = 0"),
+    (".flip(axis)", "mirror only (no copy)"),
+    (".array(count, dx, dy, dz)", "count copies, each offset by (dx, dy, dz)"),
+    (".radial(count, axis: y, angle: 360)", "copies rotated around an axis through the origin"),
+    (".mat(material)", "assign a material (alias .paint)"),
+    (".grain(axis)", "texture direction: make wood grain / brushing run along x, y or z"),
+    (".smooth(angle: 30) / .flat()", "recompute normals: smooth below angle, hard above"),
+    (".cut(b) .join(b) .keep(b)", "boolean difference / union / intersection"),
+    (".ground()", "move so the lowest point sits on y = 0"),
+    (".center()", "move so the bounding box is centered on the origin"),
+];
+
+fn suggest(name: &str, options: &[&str]) -> String {
+    let mut best = ("", usize::MAX);
+    for o in options {
+        let d = edit_distance(name, o);
+        if d < best.1 {
+            best = (o, d);
+        }
+    }
+    if best.1 <= 2.max(name.len() / 3) {
+        format!(" Did you mean '{}'?", best.0)
+    } else {
+        String::new()
+    }
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let c = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + c);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+const FN_NAMES: &[&str] = &[
+    "box", "sphere", "cylinder", "cone", "tube", "torus", "capsule", "plane", "wedge", "prism", "extrude", "lathe", "rect", "circle", "ngon",
+    "union", "group", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
+    "chrome", "concrete", "marble", "rubber", "glass", "neon", "emissive", "brick", "tiles",
+];
+const METHOD_NAMES: &[&str] = &[
+    "move", "at", "rotate", "scale", "mirror", "flip", "array", "radial", "mat", "paint", "grain", "smooth", "flat", "cut", "join", "keep",
+    "ground", "center",
+];
+
+/// Evaluated call arguments with positional + named lookup.
+struct Args {
+    pos: Vec<Value>,
+    named: Vec<(String, Value)>,
+    at: (usize, usize),
+    fname: String,
+    used: Vec<bool>,
+}
+
+impl Args {
+    fn get(&mut self, idx: usize, name: &str) -> Option<Value> {
+        if let Some(i) = self.named.iter().position(|(n, _)| n == name) {
+            self.used[i] = true;
+            return Some(self.named[i].1.clone());
+        }
+        self.pos.get(idx).cloned()
+    }
+    fn num(&mut self, idx: usize, name: &str) -> Result<f64, Error> {
+        match self.get(idx, name) {
+            Some(Value::Num(n)) => Ok(n),
+            Some(v) => err(self.at, format!("{}: '{name}' must be a number, got {}", self.fname, v.kind())),
+            None => err(self.at, format!("{}: missing '{name}'", self.fname)),
+        }
+    }
+    fn num_or(&mut self, idx: usize, name: &str, d: f64) -> Result<f64, Error> {
+        match self.get(idx, name) {
+            Some(Value::Num(n)) => Ok(n),
+            Some(v) => err(self.at, format!("{}: '{name}' must be a number, got {}", self.fname, v.kind())),
+            None => Ok(d),
+        }
+    }
+    fn positive(&mut self, idx: usize, name: &str) -> Result<f64, Error> {
+        let v = self.num(idx, name)?;
+        if v <= 0.0 {
+            return err(self.at, format!("{}: '{name}' must be greater than 0, got {v}", self.fname));
+        }
+        Ok(v)
+    }
+    fn check_named(&self, allowed: &[&str]) -> Result<(), Error> {
+        for (n, _) in &self.named {
+            if !allowed.contains(&n.as_str()) {
+                return err(self.at, format!("{}: unknown option '{n}'. Valid: {}.{}", self.fname, allowed.join(", "), suggest(n, allowed)));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn points(v: &Value, at: (usize, usize), what: &str) -> Result<Vec<[f64; 2]>, Error> {
+    let list = match v {
+        Value::List(l) => l,
+        _ => return err(at, format!("{what}: points must be a list like [[0,0], [1,0], [0,1]]")),
+    };
+    let mut out = Vec::new();
+    for p in list {
+        match p {
+            Value::List(xy) if xy.len() == 2 => match (&xy[0], &xy[1]) {
+                (Value::Num(x), Value::Num(y)) => out.push([*x, *y]),
+                _ => return err(at, format!("{what}: each point must be [number, number]")),
+            },
+            _ => return err(at, format!("{what}: each point must be [x, y]")),
+        }
+    }
+    Ok(out)
+}
+
+fn pts_value(p: Vec<[f64; 2]>) -> Value {
+    Value::List(p.into_iter().map(|q| Value::List(vec![Value::Num(q[0]), Value::Num(q[1])])).collect())
+}
+
+impl Ctx {
+    fn eval(&mut self, n: &Node) -> Result<Value, Error> {
+        match &n.e {
+            Expr::Num(x) => Ok(Value::Num(*x)),
+            Expr::Str(s) => Ok(Value::Str(s.clone())),
+            Expr::Color(s) => material::parse_hex(s).map(Value::Color).ok_or(Error { line: n.pos.0, col: n.pos.1, msg: format!("bad color {s}") }),
+            Expr::Ident(id) => {
+                if let Some(v) = self.vars.get(id) {
+                    return Ok(v.clone());
+                }
+                if id == "pi" {
+                    return Ok(Value::Num(std::f64::consts::PI));
+                }
+                Ok(Value::Sym(id.clone()))
+            }
+            Expr::List(items) => {
+                let mut out = Vec::new();
+                for it in items {
+                    out.push(self.eval(it)?);
+                }
+                Ok(Value::List(out))
+            }
+            Expr::Neg(e) => match self.eval(e)? {
+                Value::Num(x) => Ok(Value::Num(-x)),
+                v => err(n.pos, format!("cannot negate {}", v.kind())),
+            },
+            Expr::Bin(op, a, b) => {
+                let va = self.eval(a)?;
+                let vb = self.eval(b)?;
+                self.binop(*op, va, vb, n.pos)
+            }
+            Expr::Call(name, args) => {
+                let a = self.eval_args(name, args, n.pos)?;
+                self.call(name, a)
+            }
+            Expr::Method(obj, name, args) => {
+                let o = self.eval(obj)?;
+                let a = self.eval_args(name, args, n.pos)?;
+                self.method(o, name, a)
+            }
+        }
+    }
+
+    fn eval_args(&mut self, name: &str, args: &[Arg], at: (usize, usize)) -> Result<Args, Error> {
+        let mut pos = Vec::new();
+        let mut named = Vec::new();
+        for a in args {
+            let v = self.eval(&a.val)?;
+            match &a.name {
+                Some(n) => named.push((n.clone(), v)),
+                None => {
+                    if !named.is_empty() {
+                        return err(a.val.pos, format!("{name}: positional arguments must come before named ones"));
+                    }
+                    pos.push(v)
+                }
+            }
+        }
+        let used = vec![false; named.len()];
+        Ok(Args { pos, named, at, fname: name.to_string(), used })
+    }
+
+    fn want_mesh(&self, v: Value, at: (usize, usize), what: &str) -> Result<Rc<Mesh>, Error> {
+        match v {
+            Value::Mesh(m) => Ok(m),
+            Value::Sym(s) => {
+                let names: Vec<&str> = self.vars.keys().map(|k| k.as_str()).collect();
+                err(at, format!("{what}: unknown name '{s}'.{}", suggest(&s, &names)))
+            }
+            other => err(at, format!("{what}: expected a shape, got {}", other.kind())),
+        }
+    }
+
+    fn binop(&mut self, op: char, a: Value, b: Value, at: (usize, usize)) -> Result<Value, Error> {
+        match (op, &a, &b) {
+            ('+', Value::Num(x), Value::Num(y)) => Ok(Value::Num(x + y)),
+            ('-', Value::Num(x), Value::Num(y)) => Ok(Value::Num(x - y)),
+            ('*', Value::Num(x), Value::Num(y)) => Ok(Value::Num(x * y)),
+            ('/', Value::Num(x), Value::Num(y)) => {
+                if *y == 0.0 {
+                    err(at, "division by zero")
+                } else {
+                    Ok(Value::Num(x / y))
+                }
+            }
+            ('+', Value::Mesh(_), _) | ('-', Value::Mesh(_), _) | ('&', Value::Mesh(_), _) => {
+                let ma = self.want_mesh(a, at, "left side")?;
+                let mb = self.want_mesh(b, at, "right side")?;
+                Ok(Value::Mesh(Rc::new(match op {
+                    '+' => {
+                        let mut m = (*ma).clone();
+                        m.merge(&mb);
+                        m
+                    }
+                    '-' => csg::subtract(&ma, &mb),
+                    _ => csg::intersect(&ma, &mb),
+                })))
+            }
+            (_, Value::Sym(s), _) | (_, _, Value::Sym(s)) => {
+                let names: Vec<&str> = self.vars.keys().map(|k| k.as_str()).collect();
+                err(at, format!("unknown name '{s}'.{}", suggest(s, &names)))
+            }
+            _ => err(at, format!("cannot use '{op}' between {} and {}", a.kind(), b.kind())),
+        }
+    }
+
+    fn call(&mut self, name: &str, mut a: Args) -> Result<Value, Error> {
+        let at = a.at;
+        let mesh = |m: Mesh| Ok(Value::Mesh(Rc::new(m)));
+        let segs = |x: f64| x.round().clamp(3.0, 512.0) as usize;
+        match name {
+            "box" | "cube" => {
+                a.check_named(&["w", "h", "d", "round", "seg", "size"])?;
+                let (w, h, d) = if let Some(Value::List(s)) = a.get(99, "size") {
+                    let f = |i: usize| match s.get(i) {
+                        Some(Value::Num(n)) => *n,
+                        _ => 1.0,
+                    };
+                    (f(0), f(1), f(2))
+                } else if a.pos.len() == 1 && a.named.iter().all(|(n, _)| n != "h") {
+                    let s = a.positive(0, "w")?;
+                    (s, s, s)
+                } else {
+                    (a.positive(0, "w")?, a.positive(1, "h")?, a.positive(2, "d")?)
+                };
+                let r = a.num_or(3, "round", 0.0)?;
+                let seg = a.num_or(4, "seg", 4.0)?.round().clamp(1.0, 32.0) as usize;
+                mesh(if r > 0.0 { prim::rounded_box(w, h, d, r, seg) } else { prim::cuboid(w, h, d) })
+            }
+            "sphere" => {
+                a.check_named(&["r", "seg"])?;
+                let r = a.positive(0, "r")?;
+                let s = segs(a.num_or(1, "seg", 32.0)?);
+                mesh(prim::sphere(r, s))
+            }
+            "cylinder" => {
+                a.check_named(&["r", "h", "top", "seg", "caps"])?;
+                let r = a.num(0, "r")?;
+                let h = a.positive(1, "h")?;
+                let top = a.num_or(2, "top", r)?;
+                let s = segs(a.num_or(3, "seg", 32.0)?);
+                let caps = a.num_or(4, "caps", 1.0)? > 0.0;
+                mesh(prim::cylinder(r, top, h, s, caps))
+            }
+            "cone" => {
+                a.check_named(&["r", "h", "seg"])?;
+                let r = a.positive(0, "r")?;
+                let h = a.positive(1, "h")?;
+                let s = segs(a.num_or(2, "seg", 32.0)?);
+                mesh(prim::cylinder(r, 0.0, h, s, true))
+            }
+            "tube" | "pipe" => {
+                a.check_named(&["r", "h", "thick", "seg"])?;
+                let r = a.positive(0, "r")?;
+                let h = a.positive(1, "h")?;
+                let t = a.positive(2, "thick")?;
+                let s = segs(a.num_or(3, "seg", 32.0)?);
+                mesh(prim::tube(r, h, t, s))
+            }
+            "torus" | "ring" => {
+                a.check_named(&["r", "thick", "seg", "seg2"])?;
+                let r = a.positive(0, "r")?;
+                let t = a.positive(1, "thick")?;
+                let s = segs(a.num_or(2, "seg", 48.0)?);
+                let s2 = segs(a.num_or(3, "seg2", 16.0)?);
+                mesh(prim::torus(r, t, s, s2))
+            }
+            "capsule" => {
+                a.check_named(&["r", "h", "seg"])?;
+                let r = a.positive(0, "r")?;
+                let h = a.positive(1, "h")?;
+                let s = segs(a.num_or(2, "seg", 32.0)?);
+                mesh(prim::capsule(r, h, s))
+            }
+            "plane" => {
+                a.check_named(&["w", "d"])?;
+                let w = a.positive(0, "w")?;
+                let d = a.positive(1, "d")?;
+                mesh(prim::plane(w, d))
+            }
+            "wedge" | "ramp" => {
+                a.check_named(&["w", "h", "d"])?;
+                mesh(prim::wedge(a.positive(0, "w")?, a.positive(1, "h")?, a.positive(2, "d")?))
+            }
+            "prism" => {
+                a.check_named(&["sides", "r", "h"])?;
+                let sides = a.num(0, "sides")?.round().max(3.0) as usize;
+                mesh(prim::prism(sides, a.positive(1, "r")?, a.positive(2, "h")?))
+            }
+            "extrude" => {
+                a.check_named(&["points", "depth", "round", "seg", "smooth"])?;
+                let p = a.get(0, "points").ok_or(Error { line: at.0, col: at.1, msg: "extrude: missing points".into() })?;
+                let p = points(&p, at, "extrude")?;
+                let d = a.positive(1, "depth")?;
+                let r = a.num_or(2, "round", 0.0)?;
+                let seg = a.num_or(3, "seg", 4.0)?.round().clamp(1.0, 32.0) as usize;
+                let sm = a.num_or(4, "smooth", 30.0)?;
+                prim::extrude_round(&p, d, r, seg, sm).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+            }
+            "lathe" | "revolve" => {
+                a.check_named(&["points", "seg", "angle", "smooth"])?;
+                let p = a.get(0, "points").ok_or(Error { line: at.0, col: at.1, msg: "lathe: missing points".into() })?;
+                let p = points(&p, at, "lathe")?;
+                if p.iter().any(|q| q[0] < 0.0) {
+                    return err(at, "lathe: radius (first number of each point) must be >= 0");
+                }
+                let s = segs(a.num_or(1, "seg", 32.0)?);
+                let ang = a.num_or(2, "angle", 360.0)?;
+                let sm = a.num_or(3, "smooth", 40.0)?;
+                prim::lathe(&p, s, ang, sm).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+            }
+            "rect" => {
+                a.check_named(&["w", "h", "round", "seg"])?;
+                let w = a.positive(0, "w")?;
+                let h = a.positive(1, "h")?;
+                let r = a.num_or(2, "round", 0.0)?.min(w / 2.0).min(h / 2.0);
+                let seg = a.num_or(3, "seg", 4.0)?.round().max(1.0) as usize;
+                let (x, y) = (w / 2.0, h / 2.0);
+                if r <= 0.0 {
+                    return Ok(pts_value(vec![[-x, -y], [x, -y], [x, y], [-x, y]]));
+                }
+                let mut p = Vec::new();
+                let corners = [(x - r, -y + r, -90.0), (x - r, y - r, 0.0), (-x + r, y - r, 90.0), (-x + r, -y + r, 180.0)];
+                for (cx, cy, a0) in corners {
+                    for k in 0..=seg {
+                        let ang = (a0 + 90.0 * k as f64 / seg as f64).to_radians();
+                        p.push([cx + r * ang.cos(), cy + r * ang.sin()]);
+                    }
+                }
+                Ok(pts_value(p))
+            }
+            "circle" => {
+                a.check_named(&["r", "seg"])?;
+                let r = a.positive(0, "r")?;
+                let s = segs(a.num_or(1, "seg", 32.0)?);
+                Ok(pts_value(prim::regular_polygon(s, r)))
+            }
+            "ngon" | "polygon" => {
+                a.check_named(&["sides", "r"])?;
+                let n = a.num(0, "sides")?.round().max(3.0) as usize;
+                Ok(pts_value(prim::regular_polygon(n, a.positive(1, "r")?)))
+            }
+            "union" | "group" => {
+                let mut acc: Option<Mesh> = None;
+                for v in a.pos.clone() {
+                    let m = self.want_mesh(v, at, name)?;
+                    acc = Some(match acc {
+                        None => (*m).clone(),
+                        Some(prev) => {
+                            if name == "union" {
+                                csg::union(&prev, &m)
+                            } else {
+                                let mut p = prev;
+                                p.merge(&m);
+                                p
+                            }
+                        }
+                    });
+                }
+                acc.map(|m| Value::Mesh(Rc::new(m))).ok_or(Error { line: at.0, col: at.1, msg: format!("{name}: needs at least one shape") })
+            }
+            "sqrt" | "sin" | "cos" | "abs" | "round" => {
+                let x = a.num(0, "x")?;
+                Ok(Value::Num(match name {
+                    "sqrt" => x.max(0.0).sqrt(),
+                    "sin" => x.to_radians().sin(),
+                    "cos" => x.to_radians().cos(),
+                    "abs" => x.abs(),
+                    _ => x.round(),
+                }))
+            }
+            "min" | "max" => {
+                let x = a.num(0, "a")?;
+                let y = a.num(1, "b")?;
+                Ok(Value::Num(if name == "min" { x.min(y) } else { x.max(y) }))
+            }
+            _ => {
+                let pname = if name == "paint" { "plain" } else if name == "emissive" { "neon" } else { name };
+                if let Some(mut m) = Material::preset(pname) {
+                    if let Some(v) = a.pos.first() {
+                        match v {
+                            Value::Color(c) => m.color = *c,
+                            Value::Sym(s) | Value::Str(s) => {
+                                m.color = material::named_color(s).ok_or(Error { line: at.0, col: at.1, msg: format!("{name}: unknown color '{s}'") })?
+                            }
+                            other => return err(at, format!("{name}: first argument should be a color, got {}", other.kind())),
+                        }
+                    }
+                    for (k, v) in a.named.clone() {
+                        let p = match v {
+                            Value::Num(n) => Param::Num(n),
+                            Value::Color(c) => Param::Color(c),
+                            Value::Sym(s) | Value::Str(s) => Param::Text(s),
+                            other => return err(at, format!("{name}: '{k}' cannot be {}", other.kind())),
+                        };
+                        m.apply(&k, &p).map_err(|e| Error { line: at.0, col: at.1, msg: format!("{name}: {e}") })?;
+                    }
+                    m.seed = m.seed.wrapping_add(self.materials.len() as u32 * 31);
+                    self.materials.push(m);
+                    return Ok(Value::Mat(self.materials.len() - 1));
+                }
+                if self.vars.contains_key(name) {
+                    return err(at, format!("'{name}' is a variable, not a function (remove the parentheses)"));
+                }
+                err(at, format!("unknown function '{name}'.{}", suggest(name, FN_NAMES)))
+            }
+        }
+    }
+
+    fn axis(&self, v: Option<Value>, at: (usize, usize), what: &str) -> Result<usize, Error> {
+        match v {
+            Some(Value::Sym(s)) | Some(Value::Str(s)) => axis_index(&s).ok_or(Error { line: at.0, col: at.1, msg: format!("{what}: axis must be x, y or z, got '{s}'") }),
+            Some(other) => err(at, format!("{what}: axis must be x, y or z, got {}", other.kind())),
+            None => err(at, format!("{what}: missing axis (x, y or z)")),
+        }
+    }
+
+    fn method(&mut self, obj: Value, name: &str, mut a: Args) -> Result<Value, Error> {
+        let at = a.at;
+        if let Value::Mat(_) = obj {
+            return err(at, format!(".{name}: materials have no methods; set options inside the call, e.g. wood(color: #aa7744, rough: 0.5)"));
+        }
+        let m = self.want_mesh(obj, at, &format!(".{name}"))?;
+        let out = |m: Mesh| Ok(Value::Mesh(Rc::new(m)));
+        match name {
+            "move" | "at" | "translate" => {
+                a.check_named(&["x", "y", "z"])?;
+                let t = v3(a.num_or(0, "x", 0.0)?, a.num_or(1, "y", 0.0)?, a.num_or(2, "z", 0.0)?);
+                out(m.transformed(&M4::translate(t)))
+            }
+            "rotate" | "rot" => {
+                a.check_named(&["x", "y", "z"])?;
+                let (rx, ry, rz) = (a.num_or(0, "x", 0.0)?, a.num_or(1, "y", 0.0)?, a.num_or(2, "z", 0.0)?);
+                let r = M4::rot_x(rx).then(M4::rot_y(ry)).then(M4::rot_z(rz));
+                out(m.transformed(&r))
+            }
+            "scale" => {
+                a.check_named(&["x", "y", "z"])?;
+                let s = if a.pos.len() == 1 && a.named.is_empty() {
+                    let s = a.num(0, "s")?;
+                    v3(s, s, s)
+                } else {
+                    v3(a.num_or(0, "x", 1.0)?, a.num_or(1, "y", 1.0)?, a.num_or(2, "z", 1.0)?)
+                };
+                if s.x == 0.0 || s.y == 0.0 || s.z == 0.0 {
+                    return err(at, ".scale: factors must not be 0");
+                }
+                out(m.transformed(&M4::scale(s)))
+            }
+            "mirror" | "flip" => {
+                let ax = self.axis(a.get(0, "axis"), at, name)?;
+                let mut s = v3(1., 1., 1.);
+                s.set(ax, -1.0);
+                let mirrored = m.transformed(&M4::scale(s));
+                if name == "flip" {
+                    out(mirrored)
+                } else {
+                    let mut r = (*m).clone();
+                    r.merge(&mirrored);
+                    out(r)
+                }
+            }
+            "array" => {
+                a.check_named(&["count", "x", "y", "z"])?;
+                let n = a.num(0, "count")?.round().clamp(1.0, 1000.0) as usize;
+                let d = v3(a.num_or(1, "x", 0.0)?, a.num_or(2, "y", 0.0)?, a.num_or(3, "z", 0.0)?);
+                let mut r = Mesh::new();
+                for i in 0..n {
+                    r.merge(&m.transformed(&M4::translate(d * i as f64)));
+                }
+                out(r)
+            }
+            "radial" => {
+                a.check_named(&["count", "axis", "angle"])?;
+                let n = a.num(0, "count")?.round().clamp(1.0, 1000.0) as usize;
+                let ax = match a.get(1, "axis") {
+                    None => 1,
+                    v => self.axis(v, at, "radial")?,
+                };
+                let ang = a.num_or(2, "angle", 360.0)?;
+                let step = if (ang - 360.0).abs() < 1e-9 { ang / n as f64 } else { ang / (n.max(2) - 1) as f64 };
+                let mut axis = V3::ZERO;
+                axis.set(ax, 1.0);
+                let mut r = Mesh::new();
+                for i in 0..n {
+                    r.merge(&m.transformed(&M4::rot_axis(axis, step * i as f64)));
+                }
+                out(r)
+            }
+            "mat" | "paint" | "material" => match a.get(0, "material") {
+                Some(Value::Mat(i)) => {
+                    let mut r = (*m).clone();
+                    r.set_material(i, false);
+                    out(r)
+                }
+                Some(Value::Sym(s)) => {
+                    let mats: Vec<&str> = self.vars.iter().filter(|(_, v)| matches!(v, Value::Mat(_))).map(|(k, _)| k.as_str()).collect();
+                    err(at, format!(".mat: unknown material '{s}'.{} Define it first, e.g. {s} = wood(color: #aa7744)", suggest(&s, &mats)))
+                }
+                Some(Value::Color(c)) => {
+                    let mut mm = Material::preset("plain").unwrap();
+                    mm.color = c;
+                    self.materials.push(mm);
+                    let mut r = (*m).clone();
+                    r.set_material(self.materials.len() - 1, false);
+                    out(r)
+                }
+                Some(other) => err(at, format!(".mat: expected a material, got {}", other.kind())),
+                None => err(at, ".mat: missing material"),
+            },
+            "grain" | "uv" => {
+                let ax = self.axis(a.get(0, "axis"), at, "grain")?;
+                let mut r = (*m).clone();
+                r.reproject_uv(ax);
+                out(r)
+            }
+            "smooth" => {
+                let ang = a.num_or(0, "angle", 30.0)?;
+                let mut r = (*m).clone();
+                r.smooth(ang);
+                out(r)
+            }
+            "flat" => {
+                let mut r = (*m).clone();
+                r.smooth(0.0);
+                out(r)
+            }
+            "cut" | "subtract" | "join" | "keep" | "intersect" => {
+                let mut acc = (*m).clone();
+                for v in a.pos.clone() {
+                    let b = self.want_mesh(v, at, name)?;
+                    acc = match name {
+                        "cut" | "subtract" => csg::subtract(&acc, &b),
+                        "join" => csg::union(&acc, &b),
+                        _ => csg::intersect(&acc, &b),
+                    };
+                }
+                out(acc)
+            }
+            "ground" => {
+                let (lo, _) = m.bounds();
+                out(m.transformed(&M4::translate(v3(0.0, -lo.y, 0.0))))
+            }
+            "center" => {
+                let (lo, hi) = m.bounds();
+                out(m.transformed(&M4::translate(-(lo + hi) * 0.5)))
+            }
+            _ => err(at, format!("unknown method '.{name}'.{}", suggest(name, METHOD_NAMES))),
+        }
+    }
+}
+
+pub fn run(src: &str) -> Result<Scene, Error> {
+    let toks = lex(src)?;
+    let mut p = Parser { toks, i: 0 };
+    let prog = p.program()?;
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, name: "model".into(), warnings: Vec::new() };
+    let mut nodes: Vec<(String, Mesh)> = Vec::new();
+    let mut last_mesh: Option<String> = None;
+    for (st, pos) in prog {
+        match st {
+            Stmt::Assign(name, e) => {
+                if ["export", "set", "pi"].contains(&name.as_str()) {
+                    return err(pos, format!("'{name}' is reserved"));
+                }
+                let v = cx.eval(&e)?;
+                if let Value::Sym(s) = &v {
+                    let names: Vec<&str> = cx.vars.keys().map(|k| k.as_str()).collect();
+                    return err(e.pos, format!("unknown name '{s}'.{}", suggest(s, &names)));
+                }
+                if let Value::Mat(i) = v {
+                    cx.materials[i].name = name.clone();
+                }
+                if let Value::Mesh(_) = v {
+                    last_mesh = Some(name.clone());
+                }
+                cx.vars.insert(name, v);
+            }
+            Stmt::Set(name, e) => {
+                let v = cx.eval(&e)?;
+                match (name.as_str(), v) {
+                    ("texsize" | "texture", Value::Num(n)) => {
+                        let n = n as usize;
+                        if ![64, 128, 256, 512, 1024, 2048].contains(&n) {
+                            return err(pos, "texsize must be 64, 128, 256, 512, 1024 or 2048");
+                        }
+                        cx.texsize = n;
+                    }
+                    ("name", Value::Str(s)) | ("name", Value::Sym(s)) => cx.name = s,
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: texsize, name)")),
+                }
+            }
+            Stmt::Export(items) => {
+                for (name, e) in items {
+                    let v = cx.eval(&e)?;
+                    let m = cx.want_mesh(v, e.pos, "export")?;
+                    if m.tris.is_empty() {
+                        cx.warnings.push(format!("line {}: '{name}' is empty (a cut may have removed everything)", e.pos.0));
+                    }
+                    nodes.push((name, (*m).clone()));
+                }
+            }
+        }
+    }
+    if nodes.is_empty() {
+        match last_mesh {
+            Some(n) => {
+                if let Some(Value::Mesh(m)) = cx.vars.get(&n) {
+                    cx.warnings.push(format!("no `export` line; exporting the last shape '{n}'"));
+                    nodes.push((n.clone(), (**m).clone()));
+                }
+            }
+            None => return err((1, 1), "nothing to export: define a shape and add `export name`"),
+        }
+    }
+    for (n, m) in &nodes {
+        if m.tris.iter().any(|t| t.mat.is_none()) {
+            cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
+        }
+    }
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, warnings: cx.warnings })
+}

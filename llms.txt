@@ -1,0 +1,118 @@
+# Meshora language reference
+
+Meshora turns a short text script into a textured 3D model (`.glb`, glTF 2.0) that opens
+directly in Godot, three.js, Blender and game engines. It is designed to be written by AI agents:
+one statement per line, plain function calls, clear errors with line numbers.
+
+## Basics
+
+- Units are **meters** (`5cm`, `12mm` and `deg` suffixes also work). **Y is up**, the model's
+  **front faces +Z**, X is to the right. Shapes are created **centered on the origin**.
+- `name = expression` stores a value. `export a, b, c` chooses the parts written to the file
+  (each becomes a separate node in Godot). `export seat: a + b` names an exported expression.
+- Methods chain and always return a new shape: `box(1, 0.1, 0.5).move(0, 0.7, 0).mat(oak)`.
+  A line that starts with `.` continues the previous line.
+- `a + b` combines shapes (fast, no cutting). `a - b` cuts b out of a (boolean difference),
+  `a & b` keeps the overlap (intersection), `union(a, b)` is a true boolean union.
+- Numbers support `+ - * /` and parentheses: `h = 0.72` then `.move(0, h / 2, 0)`.
+- Lists: `[1, 2]`, points: `[[0, 0], [1, 0], [0, 1]]`. Colors: `#c4161c` or names
+  (`white`, `black`, `oak`, `walnut`, ...). Comments start with `//`.
+- `set name = "chair"` names the model, `set texsize = 1024` sets texture resolution (default 512).
+
+## Minimal example
+
+```
+oak   = wood(color: #b98a58)
+steel = metal(color: #2a2a2c, rough: 0.4)
+top   = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
+leg   = box(0.04, 0.72, 0.04, round: 3mm).move(0.55, 0.36, 0.3).mat(steel)
+legs  = leg.mirror(x).mirror(z)
+export top, legs
+```
+
+## Tips for good models
+
+- Build each part at the origin, then `.rotate(...)` and `.move(...)` it into place.
+  Order matters: rotate first, then move.
+- Use `round:` on boxes and `extrude(..., round: r)` for soft furniture, cushions and plastic parts.
+  Real objects almost never have perfectly sharp edges.
+- Use `.mirror(x)` for symmetric parts, `.array(...)` for rows, `.radial(...)` for chair bases and spokes.
+- Cut holes with `-`: `top - cylinder(0.03, 0.1).move(0.6, 0.74, -0.26)`. A cutter without a
+  material takes the material of the shape being cut.
+- Give every part a material with `.mat(...)`; textured presets are tileable and use real-world
+  scale (`size` = meters per texture repeat). Use `.grain(y)` on vertical wooden parts.
+- Iterate: preview, look, fix. Check proportions against real dimensions (a seat is ~0.45 m high,
+  a desk ~0.75 m, a door ~2.0 m).
+
+## Shapes and helpers
+
+- `box(w, h, d, round: 0, seg: 4)`: box centered at origin; round = edge radius
+- `sphere(r, seg: 32)`: UV sphere
+- `cylinder(r, h, top: r, seg: 32, caps: 1)`: cylinder along Y; top = top radius (frustum)
+- `cone(r, h, seg: 32)`: cone along Y, tip up
+- `tube(r, h, thick, seg: 32)`: hollow pipe along Y
+- `torus(r, thick, seg: 48, seg2: 16)`: ring in the XZ plane; thick = tube radius
+- `capsule(r, h, seg: 32)`: pill along Y, h = total height
+- `plane(w, d)`: flat quad facing up
+- `wedge(w, h, d)`: ramp: right-triangle prism, slope faces +Z
+- `prism(sides, r, h)`: flat-sided column along Y (hexagon etc.)
+- `extrude(points, depth, round: 0, seg: 4, smooth: 30)`: 2D profile [[x,y],...] in the XY plane pushed along Z, centered; round = soft edge radius (cushions, backrests)
+- `lathe(points, seg: 32, angle: 360, smooth: 40)`: revolve [[radius,y],...] around Y (vases, legs, knobs)
+- `rect(w, h, round: 0, seg: 4)`: 2D profile points of a (rounded) rectangle
+- `circle(r, seg: 32)`: 2D profile points of a circle
+- `ngon(sides, r)`: 2D profile points of a regular polygon
+- `union(a, b, ...)`: true boolean union (removes hidden inner faces)
+- `group(a, b, ...)`: combine shapes without cutting (same as a + b)
+- `sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)`: math helpers; pi is defined
+
+## Methods (chain them; each returns a new shape)
+
+- `.move(x, y, z)`: translate (alias .at)
+- `.rotate(x, y, z)`: rotate in degrees around X, then Y, then Z
+- `.scale(s) / .scale(x, y, z)`: scale around the origin
+- `.mirror(axis)`: keep the shape and add a mirrored copy across x, y or z = 0
+- `.flip(axis)`: mirror only (no copy)
+- `.array(count, dx, dy, dz)`: count copies, each offset by (dx, dy, dz)
+- `.radial(count, axis: y, angle: 360)`: copies rotated around an axis through the origin
+- `.mat(material)`: assign a material (alias .paint)
+- `.grain(axis)`: texture direction: make wood grain / brushing run along x, y or z
+- `.smooth(angle: 30) / .flat()`: recompute normals: smooth below angle, hard above
+- `.cut(b) .join(b) .keep(b)`: boolean difference / union / intersection
+- `.ground()`: move so the lowest point sits on y = 0
+- `.center()`: move so the bounding box is centered on the origin
+
+## Material presets
+
+Call a preset like a function: `oak = wood(color: #b98a58, rough: 0.5)`. The first unnamed argument is the color.
+
+- `plain`: flat color, no texture: color, rough, metal
+- `plastic`: molded plastic with faint orange-peel: color, rough
+- `wood`: wood grain with rings and pores: color, color2 (dark), rings, planks, size, rough
+- `leather`: pebbled leather: color, detail (pebbles per tile), size, rough
+- `fabric`: woven fabric: color, color2 (weft), detail (threads per tile), size
+- `metal`: brushed metal: color, rough, detail (0 = smooth, 1 = brushed)
+- `chrome`: polished metal: color, rough
+- `concrete`: concrete / plaster: color, size
+- `marble`: veined marble: color, color2 (veins), size, rough
+- `rubber`: matte rubber: color
+- `glass`: transparent glass: color, opacity, rough
+- `neon`: glowing emissive (neon, LEDs, screens): color, glow (strength)
+- `brick`: brick wall: color, color2 (mortar), detail (rows per tile), size
+- `tiles`: square ceramic tiles: color, color2 (grout), detail (tiles per tile), size
+
+## Material options
+
+All presets accept: `color`, `color2`, `rough` (0..1), `metal` (0..1), `size` (meters per
+texture repeat), `bump` (normal-map strength), `opacity` (0..1), `glow` (emission strength),
+`detail` (pattern density: rings, pebbles, threads, rows), `planks` (wood boards per repeat), `seed`.
+
+Textured materials export three tileable PNG maps per material (base color, occlusion-roughness-
+metallic, normal map) following glTF PBR, so Godot imports them as a StandardMaterial3D with
+no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` above 1).
+
+## Output
+
+- `meshora build model.meshora -o model.glb --preview model.png` writes the model and a preview.
+- `meshora check model.meshora` prints size, triangle count, warnings, or the first error.
+- `meshora mcp` runs an MCP server with tools `build_model`, `preview_model`, `check_script`,
+  `get_reference`, `list_materials`.

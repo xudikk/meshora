@@ -1,0 +1,17 @@
+[package]
+name = "meshora"
+version = "0.1.0"
+edition = "2024"
+authors = ["Xudoyberdi Egamberdiyev <xudikk.1@gmail.com>"]
+description = "3D modeling engine for AI agents: short scripts to textured GLB models with PBR materials"
+repository = "https://github.com/xudikk/meshora"
+keywords = ["3d", "gltf", "modeling", "procedural", "mcp"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[dependencies]
+base64 = "0.22"
+png = "0.17"
+serde_json = "1"

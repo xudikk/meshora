@@ -1,0 +1,45 @@
+# Meshora language reference
+
+Meshora turns a short text script into a textured 3D model (`.glb`, glTF 2.0) that opens
+directly in Godot, three.js, Blender and game engines. It is designed to be written by AI agents:
+one statement per line, plain function calls, clear errors with line numbers.
+
+## Basics
+
+- Units are **meters** (`5cm`, `12mm` and `deg` suffixes also work). **Y is up**, the model's
+  **front faces +Z**, X is to the right. Shapes are created **centered on the origin**.
+- `name = expression` stores a value. `export a, b, c` chooses the parts written to the file
+  (each becomes a separate node in Godot). `export seat: a + b` names an exported expression.
+- Methods chain and always return a new shape: `box(1, 0.1, 0.5).move(0, 0.7, 0).mat(oak)`.
+  A line that starts with `.` continues the previous line.
+- `a + b` combines shapes (fast, no cutting). `a - b` cuts b out of a (boolean difference),
+  `a & b` keeps the overlap (intersection), `union(a, b)` is a true boolean union.
+- Numbers support `+ - * /` and parentheses: `h = 0.72` then `.move(0, h / 2, 0)`.
+- Lists: `[1, 2]`, points: `[[0, 0], [1, 0], [0, 1]]`. Colors: `#c4161c` or names
+  (`white`, `black`, `oak`, `walnut`, ...). Comments start with `//`.
+- `set name = "chair"` names the model, `set texsize = 1024` sets texture resolution (default 512).
+
+## Minimal example
+
+```
+oak   = wood(color: #b98a58)
+steel = metal(color: #2a2a2c, rough: 0.4)
+top   = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
+leg   = box(0.04, 0.72, 0.04, round: 3mm).move(0.55, 0.36, 0.3).mat(steel)
+legs  = leg.mirror(x).mirror(z)
+export top, legs
+```
+
+## Tips for good models
+
+- Build each part at the origin, then `.rotate(...)` and `.move(...)` it into place.
+  Order matters: rotate first, then move.
+- Use `round:` on boxes and `extrude(..., round: r)` for soft furniture, cushions and plastic parts.
+  Real objects almost never have perfectly sharp edges.
+- Use `.mirror(x)` for symmetric parts, `.array(...)` for rows, `.radial(...)` for chair bases and spokes.
+- Cut holes with `-`: `top - cylinder(0.03, 0.1).move(0.6, 0.74, -0.26)`. A cutter without a
+  material takes the material of the shape being cut.
+- Give every part a material with `.mat(...)`; textured presets are tileable and use real-world
+  scale (`size` = meters per texture repeat). Use `.grain(y)` on vertical wooden parts.
+- Iterate: preview, look, fix. Check proportions against real dimensions (a seat is ~0.45 m high,
+  a desk ~0.75 m, a door ~2.0 m).

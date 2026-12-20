@@ -1,0 +1,554 @@
+//! PBR materials and procedural, tileable texture generation.
+use crate::math::*;
+use crate::noise::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Plain,
+    Plastic,
+    Wood,
+    Leather,
+    Fabric,
+    Metal,
+    Concrete,
+    Marble,
+    Rubber,
+    Glass,
+    Emissive,
+    Brick,
+    Tiles,
+}
+
+#[derive(Clone, Debug)]
+pub enum Param {
+    Num(f64),
+    Color([f64; 3]),
+    Text(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Material {
+    pub name: String,
+    pub kind: Kind,
+    pub preset: String,
+    /// linear RGB
+    pub color: [f64; 3],
+    pub color2: [f64; 3],
+    pub rough: f64,
+    pub metal: f64,
+    /// meters per texture repeat
+    pub size: f64,
+    pub bump: f64,
+    pub opacity: f64,
+    pub glow: f64,
+    pub detail: f64,
+    pub seed: u32,
+    pub planks: f64,
+}
+
+pub fn srgb_to_lin(c: f64) -> f64 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+pub fn lin_to_srgb(c: f64) -> f64 {
+    let c = clamp(c, 0.0, 1.0);
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+pub fn parse_hex(s: &str) -> Option<[f64; 3]> {
+    let s = s.trim_start_matches('#');
+    let s = if s.len() == 3 { s.chars().flat_map(|c| [c, c]).collect::<String>() } else { s.to_string() };
+    if s.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(&s, 16).ok()?;
+    let f = |x: u32| srgb_to_lin(((v >> x) & 255) as f64 / 255.0);
+    Some([f(16), f(8), f(0)])
+}
+
+pub fn named_color(s: &str) -> Option<[f64; 3]> {
+    let hex = match s {
+        "white" => "#f2f2f2",
+        "black" => "#151515",
+        "gray" | "grey" => "#808080",
+        "red" => "#c0281f",
+        "green" => "#2f8f3a",
+        "blue" => "#2456c8",
+        "yellow" => "#e8c020",
+        "orange" => "#e07020",
+        "purple" => "#7a3fb0",
+        "pink" => "#e85aa0",
+        "cyan" => "#20c0d0",
+        "brown" => "#6b4428",
+        "beige" => "#d8c7a4",
+        "cream" => "#efe6d0",
+        "navy" => "#1b2a52",
+        "gold" => "#d4a640",
+        "silver" => "#c8c8cc",
+        "oak" => "#b48a5a",
+        "walnut" => "#5c3b24",
+        "pine" => "#d4a874",
+        "cherry" => "#8a4a2e",
+        "ash" => "#cdb592",
+        _ => return None,
+    };
+    parse_hex(hex)
+}
+
+pub const PRESETS: &[(&str, &str)] = &[
+    ("plain", "flat color, no texture: color, rough, metal"),
+    ("plastic", "molded plastic with faint orange-peel: color, rough"),
+    ("wood", "wood grain with rings and pores: color, color2 (dark), rings, planks, size, rough"),
+    ("leather", "pebbled leather: color, detail (pebbles per tile), size, rough"),
+    ("fabric", "woven fabric: color, color2 (weft), detail (threads per tile), size"),
+    ("metal", "brushed metal: color, rough, detail (0 = smooth, 1 = brushed)"),
+    ("chrome", "polished metal: color, rough"),
+    ("concrete", "concrete / plaster: color, size"),
+    ("marble", "veined marble: color, color2 (veins), size, rough"),
+    ("rubber", "matte rubber: color"),
+    ("glass", "transparent glass: color, opacity, rough"),
+    ("neon", "glowing emissive (neon, LEDs, screens): color, glow (strength)"),
+    ("brick", "brick wall: color, color2 (mortar), detail (rows per tile), size"),
+    ("tiles", "square ceramic tiles: color, color2 (grout), detail (tiles per tile), size"),
+];
+
+impl Material {
+    pub fn default_grey() -> Material {
+        let mut m = Material::preset("plain").unwrap();
+        m.name = "default".into();
+        m.color = parse_hex("#9a9a9a").unwrap();
+        m.rough = 0.6;
+        m
+    }
+
+    pub fn preset(name: &str) -> Option<Material> {
+        let c = |h: &str| parse_hex(h).unwrap();
+        let mut m = Material {
+            name: name.to_string(),
+            kind: Kind::Plain,
+            preset: name.to_string(),
+            color: c("#b0b0b0"),
+            color2: c("#505050"),
+            rough: 0.5,
+            metal: 0.0,
+            size: 1.0,
+            bump: 1.0,
+            opacity: 1.0,
+            glow: 0.0,
+            detail: 0.0,
+            seed: 7,
+            planks: 0.0,
+        };
+        match name {
+            "plain" | "paint" => {}
+            "plastic" => {
+                m.kind = Kind::Plastic;
+                m.color = c("#d23c32");
+                m.rough = 0.38;
+                m.size = 0.25;
+                m.bump = 0.5;
+            }
+            "wood" => {
+                m.kind = Kind::Wood;
+                m.color = c("#b98a58");
+                m.color2 = c("#6e4527");
+                m.rough = 0.55;
+                m.detail = 14.0;
+                m.size = 1.0;
+            }
+            "leather" => {
+                m.kind = Kind::Leather;
+                m.color = c("#5a3220");
+                m.rough = 0.5;
+                m.detail = 36.0;
+                m.size = 0.12;
+                m.bump = 0.7;
+            }
+            "fabric" => {
+                m.kind = Kind::Fabric;
+                m.color = c("#56606e");
+                m.color2 = c("#46505c");
+                m.rough = 0.9;
+                m.detail = 72.0;
+                m.size = 0.12;
+            }
+            "metal" => {
+                m.kind = Kind::Metal;
+                m.color = c("#c4c6c8");
+                m.rough = 0.32;
+                m.metal = 1.0;
+                m.detail = 1.0;
+                m.size = 0.5;
+                m.bump = 0.6;
+            }
+            "chrome" => {
+                m.kind = Kind::Metal;
+                m.color = c("#e2e4e6");
+                m.rough = 0.07;
+                m.metal = 1.0;
+                m.detail = 0.0;
+                m.size = 0.5;
+                m.bump = 0.0;
+            }
+            "concrete" => {
+                m.kind = Kind::Concrete;
+                m.color = c("#9a978f");
+                m.rough = 0.9;
+                m.size = 1.0;
+            }
+            "marble" => {
+                m.kind = Kind::Marble;
+                m.color = c("#ecebe6");
+                m.color2 = c("#6f6d6a");
+                m.rough = 0.12;
+                m.size = 1.0;
+                m.bump = 0.3;
+            }
+            "rubber" => {
+                m.kind = Kind::Rubber;
+                m.color = c("#222222");
+                m.rough = 0.88;
+                m.size = 0.2;
+                m.bump = 0.5;
+            }
+            "glass" => {
+                m.kind = Kind::Glass;
+                m.color = c("#dfeef0");
+                m.rough = 0.04;
+                m.opacity = 0.22;
+            }
+            "neon" | "emissive" | "glow" => {
+                m.kind = Kind::Emissive;
+                m.color = c("#25d8ff");
+                m.glow = 4.0;
+                m.rough = 0.4;
+            }
+            "brick" => {
+                m.kind = Kind::Brick;
+                m.color = c("#9a4a32");
+                m.color2 = c("#c9c2b4");
+                m.rough = 0.85;
+                m.detail = 12.0;
+                m.size = 1.0;
+            }
+            "tiles" => {
+                m.kind = Kind::Tiles;
+                m.color = c("#e8e6e0");
+                m.color2 = c("#9a968e");
+                m.rough = 0.15;
+                m.detail = 4.0;
+                m.size = 1.0;
+            }
+            _ => return None,
+        }
+        Some(m)
+    }
+
+    pub fn keys() -> &'static [&'static str] {
+        &["color", "color2", "rough", "metal", "size", "bump", "opacity", "glow", "detail", "rings", "planks", "seed", "brushed"]
+    }
+
+    pub fn apply(&mut self, key: &str, p: &Param) -> Result<(), String> {
+        let num = |p: &Param| match p {
+            Param::Num(n) => Ok(*n),
+            _ => Err(format!("'{key}' needs a number")),
+        };
+        let col = |p: &Param| match p {
+            Param::Color(c) => Ok(*c),
+            Param::Text(t) => named_color(t).ok_or(format!("unknown color '{t}' (use #rrggbb or a name like white, oak, walnut)")),
+            _ => Err(format!("'{key}' needs a color like #aa5533")),
+        };
+        match key {
+            "color" => self.color = col(p)?,
+            "color2" => self.color2 = col(p)?,
+            "rough" | "roughness" => self.rough = clamp(num(p)?, 0.02, 1.0),
+            "metal" | "metallic" => self.metal = clamp(num(p)?, 0.0, 1.0),
+            "size" | "scale" => self.size = num(p)?.max(0.005),
+            "bump" => self.bump = num(p)?.max(0.0),
+            "opacity" => self.opacity = clamp(num(p)?, 0.0, 1.0),
+            "glow" | "strength" => self.glow = num(p)?.max(0.0),
+            "detail" | "rings" | "brushed" => self.detail = num(p)?.max(0.0),
+            "planks" => self.planks = num(p)?.max(0.0).round(),
+            "seed" => self.seed = num(p)? as u32,
+            _ => return Err(format!("unknown material option '{key}'. Valid: {}", Material::keys().join(", "))),
+        }
+        Ok(())
+    }
+
+    pub fn has_texture(&self) -> bool {
+        !matches!(self.kind, Kind::Plain | Kind::Glass | Kind::Emissive)
+            && !(self.kind == Kind::Metal && self.detail <= 0.0 && self.bump <= 0.0)
+    }
+
+    pub fn is_transparent(&self) -> bool {
+        self.opacity < 0.999
+    }
+
+    pub fn emissive(&self) -> [f64; 3] {
+        if self.kind == Kind::Emissive || self.glow > 0.0 {
+            let g = if self.kind == Kind::Emissive { self.glow.max(0.0) } else { self.glow };
+            [self.color[0] * g, self.color[1] * g, self.color[2] * g]
+        } else {
+            [0.0; 3]
+        }
+    }
+}
+
+/// Generated texture set (tileable). albedo is sRGB, orm = (ao, rough, metal), normal is tangent-space.
+#[derive(Clone)]
+pub struct TexSet {
+    pub size: usize,
+    pub albedo: Vec<[u8; 3]>,
+    pub orm: Vec<[u8; 3]>,
+    pub normal: Vec<[u8; 3]>,
+}
+
+struct Sample {
+    col: [f64; 3],
+    rough: f64,
+    metal: f64,
+    ao: f64,
+    h: f64,
+}
+
+fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)]
+}
+fn scale3(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn fract(x: f64) -> f64 {
+    x - x.floor()
+}
+
+fn sample(m: &Material, u: f64, v: f64) -> Sample {
+    let s = m.seed;
+    let base = Sample { col: m.color, rough: m.rough, metal: m.metal, ao: 1.0, h: 0.0 };
+    match m.kind {
+        Kind::Plain | Kind::Glass | Kind::Emissive => base,
+        Kind::Plastic => {
+            let n = fbm(u, v, 24, 24, 3, s);
+            Sample { h: n * 0.15, rough: m.rough + n * 0.03, ..base }
+        }
+        Kind::Rubber => {
+            let n = fbm(u, v, 40, 40, 3, s);
+            let speck = fbm(u, v, 8, 8, 2, s + 3);
+            Sample { h: n * 0.25, col: scale3(m.color, 0.92 + 0.08 * speck), rough: m.rough + 0.05 * n, ..base }
+        }
+        Kind::Wood => {
+            let planks = m.planks.max(1.0);
+            let (mut pu, mut pv) = (u, v);
+            let mut plank_tint = 1.0;
+            let mut gap = 0.0;
+            let mut seed = s;
+            if m.planks >= 1.0 {
+                let row = (v * planks).floor();
+                let fv = fract(v * planks);
+                let offs = rnd(row as i64, 3, s);
+                pu = fract(u + offs);
+                pv = fv;
+                seed = s.wrapping_add((row as u32).wrapping_mul(17));
+                plank_tint = 0.85 + 0.3 * rnd(row as i64, 9, s);
+                let e = 0.012 * planks;
+                gap = 1.0 - smoothstep(0.0, e, fv) * smoothstep(0.0, e, 1.0 - fv);
+            }
+            let rings = m.detail.max(1.0).round() as i64;
+            let d = fbm(pu, pv, 1, 2, 4, seed) * 0.55 + fbm(pu, pv, 2, 7, 3, seed + 5) * 0.12;
+            let r = fract(pv * rings as f64 + d * 2.2 + 0.12 * (pu * std::f64::consts::TAU).sin());
+            let late = smoothstep(0.62, 0.88, r) * (1.0 - smoothstep(0.9, 0.99, r));
+            let pores = fbm(pu, pv, 3, 140, 3, seed + 11);
+            let streak = fbm(pu, pv, 1, 18, 3, seed + 21);
+            let t = clamp(0.5 * late + 0.22 * (pores * 0.5 + 0.5) + 0.3 * (streak * 0.5 + 0.5) - 0.12, 0.0, 1.0);
+            let mut col = scale3(lerp3(m.color, m.color2, t), plank_tint);
+            col = scale3(col, 1.0 - 0.75 * gap);
+            Sample {
+                col,
+                rough: clamp(m.rough + 0.12 * late - 0.04 * pores + 0.3 * gap, 0.05, 1.0),
+                metal: 0.0,
+                ao: 1.0 - 0.5 * gap,
+                h: -0.35 * late + 0.25 * pores - 1.5 * gap,
+            }
+        }
+        Kind::Leather => {
+            let n = m.detail.max(2.0).round() as i64;
+            let (f1, f2, id) = worley(u, v, n, s);
+            let edge = smoothstep(0.0, 0.32, f2 - f1);
+            let fine = fbm(u, v, 64, 64, 2, s + 4);
+            let big = fbm(u, v, 3, 3, 3, s + 9);
+            let col = scale3(m.color, 0.78 + 0.22 * edge + 0.06 * (id - 0.5) + 0.08 * big);
+            Sample {
+                col,
+                rough: clamp(m.rough + 0.18 * (1.0 - edge) + 0.04 * fine, 0.05, 1.0),
+                metal: 0.0,
+                ao: 0.7 + 0.3 * edge,
+                h: edge * 0.7 + fine * 0.08 - f1 * 0.15,
+            }
+        }
+        Kind::Fabric => {
+            let n = m.detail.max(4.0).round();
+            let x = u * n;
+            let y = v * n;
+            let (cx, cy) = (x.floor() as i64, y.floor() as i64);
+            let (fx, fy) = (fract(x), fract(y));
+            let warp_top = (cx + cy) % 2 == 0;
+            let pi = std::f64::consts::PI;
+            let warp = (pi * fy).sin().max(0.0).powf(0.6) * (0.75 + 0.25 * (pi * fx).sin());
+            let weft = (pi * fx).sin().max(0.0).powf(0.6) * (0.75 + 0.25 * (pi * fy).sin());
+            let (h, is_warp) = if warp_top { (warp, true) } else { (weft, false) };
+            let fuzz = fbm(u, v, 128, 128, 2, s + 1);
+            let slub = fbm(u, v, 6, (n as i64) * 2, 2, s + 7);
+            let c = if is_warp { m.color } else { m.color2 };
+            let col = scale3(c, 0.72 + 0.28 * h + 0.06 * fuzz + 0.06 * slub);
+            Sample { col, rough: clamp(m.rough + 0.05 * fuzz, 0.3, 1.0), metal: 0.0, ao: 0.65 + 0.35 * h, h: h * 0.8 + fuzz * 0.1 }
+        }
+        Kind::Metal => {
+            let brushed = clamp(m.detail, 0.0, 1.0);
+            let streak = fbm(u, v, 2, 260, 3, s);
+            let scratch = fbm(u, v, 1, 600, 2, s + 2);
+            let blot = fbm(u, v, 3, 3, 3, s + 5);
+            let col = scale3(m.color, 0.94 + 0.05 * streak * brushed + 0.03 * blot);
+            Sample {
+                col,
+                rough: clamp(m.rough + brushed * (0.07 * streak + 0.04 * scratch) + 0.03 * blot, 0.02, 1.0),
+                metal: m.metal,
+                ao: 1.0,
+                h: brushed * (streak * 0.2 + scratch * 0.1),
+            }
+        }
+        Kind::Concrete => {
+            let big = fbm(u, v, 3, 3, 5, s);
+            let mid = fbm(u, v, 24, 24, 3, s + 1);
+            let (f1, _, _) = worley(u, v, 90, s + 2);
+            let pit = 1.0 - smoothstep(0.0, 0.18, f1);
+            let speck = rnd((u * 1024.0) as i64, (v * 1024.0) as i64, s + 3);
+            let col = scale3(m.color, 0.86 + 0.1 * big + 0.05 * mid - 0.25 * pit + 0.04 * (speck - 0.5));
+            Sample { col, rough: clamp(m.rough + 0.05 * mid, 0.0, 1.0), metal: 0.0, ao: 1.0 - 0.4 * pit, h: mid * 0.25 + big * 0.2 - pit * 0.8 }
+        }
+        Kind::Marble => {
+            let t = fbm(u, v, 3, 3, 6, s);
+            let w = (std::f64::consts::TAU * (2.0 * u + v + 2.2 * t)).sin();
+            let vein = (1.0 - w.abs()).powf(9.0);
+            let t2 = fbm(u, v, 5, 5, 5, s + 3);
+            let w2 = (std::f64::consts::TAU * (u - 3.0 * v + 1.7 * t2)).sin();
+            let vein2 = (1.0 - w2.abs()).powf(24.0);
+            let cloud = fbm(u, v, 2, 2, 4, s + 8);
+            let mut col = lerp3(m.color, m.color2, clamp(vein * 0.85 + vein2 * 0.45, 0.0, 1.0));
+            col = scale3(col, 0.95 + 0.05 * cloud);
+            Sample { col, rough: m.rough + 0.04 * vein, metal: 0.0, ao: 1.0, h: -0.08 * vein }
+        }
+        Kind::Brick => {
+            let rows = (m.detail.max(2.0) / 2.0).round() * 2.0;
+            let cols = (rows / 3.0).round().max(1.0);
+            let y = v * rows;
+            let row = y.floor();
+            let x = u * cols + if (row as i64) % 2 == 1 { 0.5 } else { 0.0 };
+            let col_i = x.floor();
+            let (fx, fy) = (fract(x), fract(y));
+            let mw = 0.07;
+            let mx = mw * rows / cols / 3.0;
+            let brick = smoothstep(0.0, mw, fy) * smoothstep(0.0, mw, 1.0 - fy) * smoothstep(0.0, mx, fx) * smoothstep(0.0, mx, 1.0 - fx);
+            let ci = wrap_i(col_i as i64, cols as i64);
+            let tint = 0.78 + 0.4 * rnd(ci, row as i64, s);
+            let grit = fbm(u, v, 32, 32, 3, s + 4);
+            let bc = scale3(m.color, tint * (0.92 + 0.08 * grit));
+            let mc = scale3(m.color2, 0.95 + 0.05 * grit);
+            Sample {
+                col: lerp3(mc, bc, brick),
+                rough: mix(0.95, m.rough, brick),
+                metal: 0.0,
+                ao: 0.65 + 0.35 * brick,
+                h: brick * 1.0 + grit * 0.15,
+            }
+        }
+        Kind::Tiles => {
+            let n = m.detail.max(1.0).round();
+            let (x, y) = (u * n, v * n);
+            let (fx, fy) = (fract(x), fract(y));
+            let g = 0.035;
+            let tile = smoothstep(0.0, g, fx) * smoothstep(0.0, g, 1.0 - fx) * smoothstep(0.0, g, fy) * smoothstep(0.0, g, 1.0 - fy);
+            let id = rnd(x.floor() as i64, y.floor() as i64, s);
+            let cloud = fbm(u, v, 4, 4, 3, s + 1);
+            let tc = scale3(m.color, 0.95 + 0.05 * id + 0.03 * cloud);
+            Sample { col: lerp3(m.color2, tc, tile), rough: mix(0.85, m.rough, tile), metal: 0.0, ao: 0.7 + 0.3 * tile, h: tile }
+        }
+    }
+}
+
+fn wrap_i(i: i64, p: i64) -> i64 {
+    ((i % p) + p) % p
+}
+
+pub fn generate(m: &Material, size: usize) -> TexSet {
+    let n = size;
+    let mut col = vec![[0f64; 3]; n * n];
+    let mut orm = vec![[0u8; 3]; n * n];
+    let mut hgt = vec![0f64; n * n];
+    let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(16);
+    let rows_per = n.div_ceil(threads);
+    std::thread::scope(|sc| {
+        let col_chunks = col.chunks_mut(rows_per * n);
+        let orm_chunks = orm.chunks_mut(rows_per * n);
+        let h_chunks = hgt.chunks_mut(rows_per * n);
+        for (ci, ((cc, oc), hc)) in col_chunks.zip(orm_chunks).zip(h_chunks).enumerate() {
+            sc.spawn(move || {
+                let y0 = ci * rows_per;
+                for (k, ((c, o), h)) in cc.iter_mut().zip(oc.iter_mut()).zip(hc.iter_mut()).enumerate() {
+                    let y = y0 + k / n;
+                    let x = k % n;
+                    let s = sample(m, (x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64);
+                    *c = s.col;
+                    *o = [
+                        (clamp(s.ao, 0.0, 1.0) * 255.0).round() as u8,
+                        (clamp(s.rough, 0.0, 1.0) * 255.0).round() as u8,
+                        (clamp(s.metal, 0.0, 1.0) * 255.0).round() as u8,
+                    ];
+                    *h = s.h;
+                }
+            });
+        }
+    });
+    let albedo: Vec<[u8; 3]> = col
+        .iter()
+        .map(|c| {
+            [
+                (lin_to_srgb(c[0]) * 255.0).round() as u8,
+                (lin_to_srgb(c[1]) * 255.0).round() as u8,
+                (lin_to_srgb(c[2]) * 255.0).round() as u8,
+            ]
+        })
+        .collect();
+    // normal from height (wrapping), OpenGL convention (+Y = up in the image)
+    let k = m.bump * (n as f64 / 512.0) * 3.0;
+    let at = |x: isize, y: isize| -> f64 {
+        let xx = ((x % n as isize) + n as isize) as usize % n;
+        let yy = ((y % n as isize) + n as isize) as usize % n;
+        hgt[yy * n + xx]
+    };
+    let mut normal = vec![[128u8, 128, 255]; n * n];
+    for y in 0..n as isize {
+        for x in 0..n as isize {
+            let dx = at(x + 1, y) - at(x - 1, y);
+            let dy = at(x, y + 1) - at(x, y - 1);
+            let nv = crate::math::v3(-dx * k, dy * k, 1.0).norm();
+            normal[y as usize * n + x as usize] = [
+                ((nv.x * 0.5 + 0.5) * 255.0).round() as u8,
+                ((nv.y * 0.5 + 0.5) * 255.0).round() as u8,
+                ((nv.z * 0.5 + 0.5) * 255.0).round() as u8,
+            ];
+        }
+    }
+    TexSet { size: n, albedo, orm, normal }
+}
+
+pub fn png_rgb(data: &[[u8; 3]], w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Best);
+        let mut wr = enc.write_header().unwrap();
+        let flat: Vec<u8> = data.iter().flat_map(|p| p.iter().copied()).collect();
+        wr.write_image_data(&flat).unwrap();
+    }
+    out
+}

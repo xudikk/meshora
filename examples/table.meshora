@@ -1,0 +1,9 @@
+set name = "table"
+oak   = wood(color: #b98a58, color2: #6e4527, rough: 0.5)
+steel = metal(color: #2a2a2c, rough: 0.4)
+
+top  = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
+leg  = box(0.04, 0.72, 0.04, round: 3mm).move(0.55, 0.36, 0.30).mat(steel).grain(y)
+legs = leg.mirror(x).mirror(z)
+rail = box(1.06, 0.04, 0.02).move(0, 0.69, 0.30).mat(steel).mirror(z)
+export top, legs, rail

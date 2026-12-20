@@ -1,0 +1,15 @@
+// Three-seat sofa - Meshora
+set name = "sofa"
+cloth  = fabric(color: #2b3040, color2: #343a4c)
+accent = fabric(color: #b0177a, color2: #c42189, detail: 60)
+wood   = wood(color: walnut, color2: #2c1b10)
+
+frame  = box(2.1, 0.24, 0.86, round: 0.05).move(0, 0.27, 0).mat(cloth)
+arm    = box(0.2, 0.42, 0.9, round: 0.09).move(0.95, 0.36, 0.01).mat(cloth).mirror(x)
+backr  = box(1.72, 0.5, 0.22, round: 0.08).move(0, 0.55, -0.33).mat(cloth)
+seat   = box(0.56, 0.15, 0.64, round: 0.06).move(-0.575, 0.465, 0.08).mat(cloth).array(3, 0.575, 0, 0)
+backc  = box(0.55, 0.42, 0.16, round: 0.07).move(-0.575, 0.74, -0.2).rotate(-8, 0, 0).mat(cloth).array(3, 0.575, 0, 0)
+pillow = box(0.38, 0.36, 0.12, round: 0.06).rotate(-14, 0, 8).move(-0.62, 0.72, -0.06).mat(accent)
+pillow2 = box(0.38, 0.36, 0.12, round: 0.06).rotate(-14, 0, -8).move(0.62, 0.72, -0.06).mat(accent)
+leg    = cylinder(0.022, 0.15, top: 0.03, seg: 16).move(0.92, 0.075, 0.33).mat(wood).grain(y).mirror(x).mirror(z)
+export frame, arm, backr, seat, backc, pillow, pillow2, leg
