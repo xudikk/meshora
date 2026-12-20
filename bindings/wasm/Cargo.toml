@@ -1,0 +1,14 @@
+[package]
+name = "meshora-wasm"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "WebAssembly build of Meshora for npm"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+meshora = { path = "../.." }
+wasm-bindgen = "0.2"

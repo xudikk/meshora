@@ -1,0 +1,157 @@
+//! Meshora: a 3D modeling engine for AI agents. A short script becomes a textured
+//! glTF model (`.glb`) with PBR materials, plus an optional PNG preview.
+//!
+//! ```
+//! let out = meshora::build("oak = wood(#b98a58)\ntop = box(1, 0.04, 0.6).mat(oak)\nexport top", meshora::BuildOpts::default());
+//! assert!(out.ok);
+//! assert!(out.glb.unwrap().starts_with(b"glTF"));
+//! ```
+pub mod cli;
+pub mod csg;
+pub mod docs;
+pub mod glb;
+pub mod lang;
+pub mod material;
+pub mod math;
+pub mod mcp;
+pub mod mesh;
+pub mod noise;
+pub mod par;
+pub mod prim;
+pub mod render;
+pub mod sweep;
+
+pub struct BuildResult {
+    pub glb: Option<Vec<u8>>,
+    pub png: Option<Vec<u8>>,
+    pub report: String,
+    pub ok: bool,
+    /// machine-readable summary (for --json and MCP)
+    pub json: serde_json::Value,
+}
+
+pub struct BuildOpts {
+    pub glb: bool,
+    pub preview: bool,
+    pub grid: bool,
+    pub view: render::View,
+    pub width: usize,
+    pub height: usize,
+    pub ssaa: usize,
+    pub angles: Option<(f64, f64)>,
+}
+
+impl Default for BuildOpts {
+    fn default() -> Self {
+        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None }
+    }
+}
+
+/// Run a script on a big-stack thread (deep BSP recursion) and produce outputs.
+pub fn build(src: &str, o: BuildOpts) -> BuildResult {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return build_inner(src, &o);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let src = src.to_string();
+        let h = std::thread::Builder::new().stack_size(512 << 20).spawn(move || build_inner(&src, &o)).unwrap();
+    h.join().unwrap_or_else(|_| BuildResult {
+        glb: None,
+        png: None,
+        report: "internal error while building (please report the script)".into(),
+        ok: false,
+        json: serde_json::json!({"ok": false, "error": {"line": 0, "col": 0, "message": "internal error"}}),
+    })
+    }
+}
+
+fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
+    let t0 = Clock::start();
+    let scene = match lang::run(src) {
+        Ok(s) => s,
+        Err(e) => {
+            return BuildResult {
+                glb: None,
+                png: None,
+                report: format!("error: {e}\n"),
+                ok: false,
+                json: serde_json::json!({"ok": false, "error": {"line": e.line, "col": e.col, "message": e.msg}}),
+            }
+        }
+    };
+    let mut cache = glb::TexCache::default();
+    let mut report = String::new();
+    let mut glb_bytes = None;
+    let parts: Vec<serde_json::Value> = scene.nodes.iter().map(|(n, m)| serde_json::json!({"name": n, "triangles": m.tris.len()})).collect();
+    let mut js = serde_json::json!({"ok": true, "name": scene.name, "parts": parts, "warnings": scene.warnings});
+    let (bytes, st) = glb::export(&scene, &mut cache);
+    let (lo, hi) = st.bounds;
+    let sz = hi - lo;
+    report.push_str(&format!(
+        "ok {}: {} triangles, {} vertices, {:.2} x {:.2} x {:.2} m (w h d), {} KB\nparts: {}\nmaterials: {}\n",
+        scene.name,
+        st.triangles,
+        st.vertices,
+        sz.x,
+        sz.y,
+        sz.z,
+        st.bytes / 1024,
+        scene.nodes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "),
+        if st.materials.is_empty() { "-".into() } else { st.materials.join(", ") },
+    ));
+    js["triangles"] = serde_json::json!(st.triangles);
+    js["size_m"] = serde_json::json!([sz.x, sz.y, sz.z]);
+    js["min"] = serde_json::json!([lo.x, lo.y, lo.z]);
+    js["max"] = serde_json::json!([hi.x, hi.y, hi.z]);
+    js["kb"] = serde_json::json!(st.bytes / 1024);
+    js["materials"] = serde_json::json!(st.materials);
+    if o.glb {
+        glb_bytes = Some(bytes);
+    }
+    for w in &scene.warnings {
+        report.push_str(&format!("warning: {w}\n"));
+    }
+    let mut png = None;
+    if o.preview {
+        let img = if o.grid {
+            render::render_grid(&scene, &mut cache, o.width, o.height, o.ssaa)
+        } else {
+            render::render(&scene, &mut cache, &render::Opts { width: o.width, height: o.height, view: o.view, ssaa: o.ssaa, ground: true, angles: o.angles })
+        };
+        png = Some(img.png());
+    }
+    let ms = t0.ms();
+    if ms > 0.0 {
+        report.push_str(&format!("time: {:.0} ms\n", ms));
+    }
+    js["ms"] = serde_json::json!(ms.round());
+    BuildResult { glb: glb_bytes, png, report, ok: true, json: js }
+}
+
+
+/// Wall clock that also compiles on WebAssembly (where it reports 0).
+struct Clock {
+    #[cfg(not(target_arch = "wasm32"))]
+    t: std::time::Instant,
+}
+
+impl Clock {
+    fn start() -> Clock {
+        Clock {
+            #[cfg(not(target_arch = "wasm32"))]
+            t: std::time::Instant::now(),
+        }
+    }
+    fn ms(&self) -> f64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.t.elapsed().as_secs_f64() * 1000.0
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0.0
+        }
+    }
+}

@@ -1,0 +1,73 @@
+//! JavaScript bindings: `build(script, preview)` returns the .glb bytes, an optional PNG
+//! preview and a report, all computed in WebAssembly (Node.js, browsers, workers).
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub struct Output {
+    ok: bool,
+    report: String,
+    json: String,
+    glb: Vec<u8>,
+    png: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl Output {
+    /// true when the script built without errors
+    #[wasm_bindgen(getter)]
+    pub fn ok(&self) -> bool {
+        self.ok
+    }
+    /// short text report (size, triangles, warnings or the error with its line)
+    #[wasm_bindgen(getter)]
+    pub fn report(&self) -> String {
+        self.report.clone()
+    }
+    /// the same report as a JSON string
+    #[wasm_bindgen(getter)]
+    pub fn json(&self) -> String {
+        self.json.clone()
+    }
+    /// the model as .glb bytes (empty on error)
+    #[wasm_bindgen(getter)]
+    pub fn glb(&self) -> Vec<u8> {
+        self.glb.clone()
+    }
+    /// PNG preview bytes (empty unless asked for)
+    #[wasm_bindgen(getter)]
+    pub fn png(&self) -> Vec<u8> {
+        self.png.clone()
+    }
+}
+
+/// Build a Meshora script. `view` is iso, front, side, back, top or grid.
+#[wasm_bindgen]
+pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {
+    let v = view.unwrap_or_else(|| "iso".into());
+    let r = meshora::build(
+        script,
+        meshora::BuildOpts {
+            glb: true,
+            preview,
+            grid: v == "grid",
+            view: meshora::render::View::parse(&v).unwrap_or(meshora::render::View::Iso),
+            width: 800,
+            height: 600,
+            ssaa: 1,
+            angles: None,
+        },
+    );
+    Output { ok: r.ok, report: r.report, json: r.json.to_string(), glb: r.glb.unwrap_or_default(), png: r.png.unwrap_or_default() }
+}
+
+/// Full language reference (Markdown).
+#[wasm_bindgen]
+pub fn reference() -> String {
+    meshora::docs::reference()
+}
+
+/// One-screen cheat sheet for prompts and tool descriptions.
+#[wasm_bindgen]
+pub fn cheatsheet() -> String {
+    meshora::docs::cheatsheet().to_string()
+}

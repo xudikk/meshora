@@ -477,33 +477,26 @@ fn wrap_i(i: i64, p: i64) -> i64 {
 
 pub fn generate(m: &Material, size: usize) -> TexSet {
     let n = size;
-    let mut col = vec![[0f64; 3]; n * n];
-    let mut orm = vec![[0u8; 3]; n * n];
-    let mut hgt = vec![0f64; n * n];
-    let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(16);
-    let rows_per = n.div_ceil(threads);
-    std::thread::scope(|sc| {
-        let col_chunks = col.chunks_mut(rows_per * n);
-        let orm_chunks = orm.chunks_mut(rows_per * n);
-        let h_chunks = hgt.chunks_mut(rows_per * n);
-        for (ci, ((cc, oc), hc)) in col_chunks.zip(orm_chunks).zip(h_chunks).enumerate() {
-            sc.spawn(move || {
-                let y0 = ci * rows_per;
-                for (k, ((c, o), h)) in cc.iter_mut().zip(oc.iter_mut()).zip(hc.iter_mut()).enumerate() {
-                    let y = y0 + k / n;
-                    let x = k % n;
-                    let s = sample(m, (x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64);
-                    *c = s.col;
-                    *o = [
-                        (clamp(s.ao, 0.0, 1.0) * 255.0).round() as u8,
-                        (clamp(s.rough, 0.0, 1.0) * 255.0).round() as u8,
-                        (clamp(s.metal, 0.0, 1.0) * 255.0).round() as u8,
-                    ];
-                    *h = s.h;
-                }
-            });
+    let mut px: Vec<([f64; 3], [u8; 3], f64)> = vec![([0.0; 3], [0; 3], 0.0); n * n];
+    crate::par::chunks(&mut px, |first, ch| {
+        for (k, p) in ch.iter_mut().enumerate() {
+            let id = first + k;
+            let (x, y) = (id % n, id / n);
+            let s = sample(m, (x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64);
+            *p = (
+                s.col,
+                [
+                    (clamp(s.ao, 0.0, 1.0) * 255.0).round() as u8,
+                    (clamp(s.rough, 0.0, 1.0) * 255.0).round() as u8,
+                    (clamp(s.metal, 0.0, 1.0) * 255.0).round() as u8,
+                ],
+                s.h,
+            );
         }
     });
+    let col: Vec<[f64; 3]> = px.iter().map(|p| p.0).collect();
+    let orm: Vec<[u8; 3]> = px.iter().map(|p| p.1).collect();
+    let hgt: Vec<f64> = px.iter().map(|p| p.2).collect();
     let albedo: Vec<[u8; 3]> = col
         .iter()
         .map(|c| {

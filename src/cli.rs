@@ -1,0 +1,192 @@
+//! Command line interface (shared by the `meshora` binary and the Python package).
+use crate::{build, docs, glb, lang, material, mcp, render, BuildOpts};
+use std::path::{Path, PathBuf};
+
+macro_rules! say {
+    ($($t:tt)*) => {{ use std::io::Write; let _ = write!(std::io::stdout(), $($t)*); }};
+}
+macro_rules! sayln {
+    ($($t:tt)*) => {{ use std::io::Write; let _ = writeln!(std::io::stdout(), $($t)*); }};
+}
+
+fn usage() -> ! {
+    eprintln!(
+        "meshora {} - 3D modeling engine for AI agents
+
+usage:
+  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|low]
+                [--grid] [--size 1024x768] [--ssaa 2] [--angle AZ,EL] [--json]
+  meshora check <script.meshora | -> [--json]   parse + evaluate, print stats or the first error
+  (use - to read the script from stdin; --json prints one machine-readable line)
+  meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid]
+  meshora docs [--short]                   language reference (--short: one-screen cheat sheet)
+  meshora materials                        material presets
+  meshora mcp                              run as an MCP server on stdio",
+        env!("CARGO_PKG_VERSION")
+    );
+    std::process::exit(2)
+}
+
+/// Run the command line interface with `args` (without the program name).
+pub fn run(args: Vec<String>) {
+    if args.is_empty() {
+        usage();
+    }
+    let cmd = args[0].as_str();
+    let mut input: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut preview: Option<String> = None;
+    let mut o = BuildOpts::default();
+    let mut json_out = false;
+    let mut short = false;
+    let mut i = 1;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let mut val = || {
+            i += 1;
+            args.get(i).cloned().unwrap_or_else(|| usage())
+        };
+        match a {
+            "-o" | "--out" => out = Some(val()),
+            "--preview" | "-p" => preview = Some(val()),
+            "--view" => {
+                let v = val();
+                o.view = render::View::parse(&v).unwrap_or_else(|| {
+                    eprintln!("unknown view '{v}'");
+                    std::process::exit(2)
+                })
+            }
+            "--grid" => o.grid = true,
+            "--json" => json_out = true,
+            "--short" => short = true,
+            "-" => input = Some("-".into()),
+            "--size" => {
+                let v = val();
+                let p: Vec<usize> = v.split('x').filter_map(|s| s.parse().ok()).collect();
+                if p.len() == 2 {
+                    o.width = p[0].clamp(64, 4096);
+                    o.height = p[1].clamp(64, 4096);
+                }
+            }
+            "--ssaa" => o.ssaa = val().parse().unwrap_or(2).clamp(1, 4),
+            "--angle" => {
+                let v = val();
+                let p: Vec<f64> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                if p.len() == 2 {
+                    o.angles = Some((p[0], p[1]));
+                }
+            }
+            _ if a.starts_with('-') => usage(),
+            _ => input = Some(a.to_string()),
+        }
+        i += 1;
+    }
+    match cmd {
+        "docs" | "reference" => say!("{}", if short { docs::cheatsheet().to_string() } else { docs::reference() }),
+        "materials" => {
+            for (n, d) in material::PRESETS {
+                sayln!("{n:10} {d}");
+            }
+        }
+        "mcp" => mcp::serve(),
+        "check" => {
+            let path = input.unwrap_or_else(|| usage());
+            let src = read(&path);
+            let r = build(&src, BuildOpts { glb: false, preview: false, ..BuildOpts::default() });
+            if json_out {
+                sayln!("{}", r.json);
+            } else {
+                say!("{}", r.report);
+            }
+            std::process::exit(if r.ok { 0 } else { 1 });
+        }
+        "build" => {
+            let path = input.unwrap_or_else(|| usage());
+            let src = read(&path);
+            o.preview = preview.is_some();
+            let r = build(&src, o);
+            let mut js = r.json.clone();
+            if !r.ok {
+                if json_out { sayln!("{js}"); } else { say!("{}", r.report); }
+                std::process::exit(1);
+            }
+            let out = out.map(PathBuf::from).unwrap_or_else(|| if path == "-" { PathBuf::from("model.glb") } else { Path::new(&path).with_extension("glb") });
+            write(&out, r.glb.as_deref().unwrap());
+            js["glb"] = serde_json::json!(out.display().to_string());
+            if let (Some(p), Some(png)) = (&preview, &r.png) {
+                write(Path::new(p), png);
+                js["preview"] = serde_json::json!(p);
+            }
+            if json_out {
+                sayln!("{js}");
+            } else {
+                say!("{}", r.report);
+                sayln!("wrote {}", out.display());
+                if let Some(p) = preview {
+                    sayln!("wrote {p}");
+                }
+            }
+        }
+        "render" => {
+            let path = input.unwrap_or_else(|| usage());
+            let out = out.unwrap_or_else(|| usage());
+            let scene = if path.ends_with(".glb") {
+                glb::import(&std::fs::read(&path).unwrap_or_else(|e| {
+                    eprintln!("cannot read {path}: {e}");
+                    std::process::exit(1)
+                }))
+                .unwrap_or_else(|e| {
+                    eprintln!("error: {e}");
+                    std::process::exit(1)
+                })
+            } else {
+                match lang::run(&read(&path)) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(1)
+                    }
+                }
+            };
+            let (w, h, ss, grid, view, ang) = (o.width, o.height, o.ssaa, o.grid, o.view, o.angles);
+            let png = std::thread::Builder::new()
+                .stack_size(256 << 20)
+                .spawn(move || {
+                    let mut cache = glb::TexCache::default();
+                    let img = if grid { render::render_grid(&scene, &mut cache, w, h, ss) } else { render::render(&scene, &mut cache, &render::Opts { width: w, height: h, view, ssaa: ss, ground: true, angles: ang }) };
+                    img.png()
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+            write(Path::new(&out), &png);
+            sayln!("wrote {out}");
+        }
+        _ => usage(),
+    }
+}
+
+fn read(p: &str) -> String {
+    if p == "-" {
+        let mut s = String::new();
+        use std::io::Read;
+        let _ = std::io::stdin().read_to_string(&mut s);
+        return s;
+    }
+    std::fs::read_to_string(p).unwrap_or_else(|e| {
+        eprintln!("cannot read {p}: {e}");
+        std::process::exit(1)
+    })
+}
+
+fn write(p: &Path, data: &[u8]) {
+    if let Some(d) = p.parent() {
+        if !d.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(d);
+        }
+    }
+    std::fs::write(p, data).unwrap_or_else(|e| {
+        eprintln!("cannot write {}: {e}", p.display());
+        std::process::exit(1)
+    });
+}

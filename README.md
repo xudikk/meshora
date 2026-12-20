@@ -4,7 +4,7 @@
 (glTF 2.0, PBR materials) that drops straight into Godot, three.js, Blender or any game engine,
 plus a PNG preview to check the result. One small Rust binary, no GPU, no Blender.
 
-![Gaming chair built with Meshora](docs/images/gaming_chair.png)
+![Gaming chair built with Meshora](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/gaming_chair.png)
 
 ```
 oak   = wood(color: #b98a58)
@@ -57,14 +57,29 @@ and error messages that point to the line and suggest the fix (`unknown method '
 An agent needs about 530 tokens (tool list plus one build) to make its first model, down from
 about 2 250 with the five tools of 0.1.0.
 
-![Material presets](docs/images/materials.png)
+![Material presets](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/materials.png)
 
-![Sweep, loft, subdivision](docs/images/shapes.png)
+![Sweep, loft, subdivision](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/shapes.png)
 
 ## Install
 
 ```
-cargo install --git https://github.com/xudikk/meshora
+cargo install meshora      # Rust: native binary
+pip install meshora        # Python: library + `meshora` command
+npx meshora --help         # Node.js: WebAssembly build, nothing else to install
+```
+
+Until the first release reaches the registries: `cargo install --git https://github.com/xudikk/meshora`.
+Prebuilt binaries for Linux, macOS and Windows are attached to each GitHub Release.
+
+```python
+import meshora
+meshora.save(open("table.meshora").read(), "table.glb")
+```
+
+```js
+const { build } = require('meshora');
+require('fs').writeFileSync('table.glb', build(script).glb);
 ```
 
 ## Commands
@@ -85,7 +100,7 @@ roughness / metallic / occlusion, normal, emission). For a live workflow, copy
 [`godot/addons/meshora`](godot/addons/meshora) into your project: `.meshora` scripts then import
 like models and re-import when you edit them.
 
-![The four example models rendered in Godot 4.3](docs/images/godot.jpg)
+![The four example models rendered in Godot 4.3](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/godot.jpg)
 
 ### Use from Claude / other MCP clients
 
@@ -93,13 +108,15 @@ like models and re-import when you edit them.
 { "mcpServers": { "meshora": { "command": "meshora", "args": ["mcp"] } } }
 ```
 
+Without installing anything: `"command": "npx", "args": ["-y", "meshora", "mcp"]`.
+
 ## Examples
 
 `examples/` has a table, a gaming chair, a sofa, a desk with cut cable holes and a material sheet.
 
 | | |
 |---|---|
-| ![sofa](docs/images/sofa.png) | ![desk](docs/images/desk.png) |
+| ![sofa](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/sofa.png) | ![desk](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/desk.png) |
 
 JPEG encoding uses the `jpeg-encoder` crate, which is based in part on the work of the Independent JPEG Group.
 

@@ -488,27 +488,23 @@ pub fn render(scene: &Scene, cache: &mut TexCache, o: &Opts) -> Image {
     // shading
     let ctx = ShadeCtx { tris: &tris, mats: &mats, shadow: &shadow, key: key_dir, fill: fill_dir, rim: rim_dir, eye, ground_y, center, radius, ground: o.ground, ao: &ground_ao, ao_n, ao_ext, cam };
     let mut color = vec![V3::ZERO; w * h];
-    let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(16);
-    let rows = h.div_ceil(threads);
-    std::thread::scope(|sc| {
-        for (ci, chunk) in color.chunks_mut(rows * w).enumerate() {
-            let ctx = &ctx;
-            let tid = &tid;
-            let bary = &bary;
-            sc.spawn(move || {
-                for (k, c) in chunk.iter_mut().enumerate() {
-                    let id = ci * rows * w + k;
-                    let (x, y) = (id % w, id / w);
-                    *c = if tid[id] == u32::MAX {
-                        ctx.background(x as f64 + 0.5, y as f64 + 0.5)
-                    } else {
-                        let b = bary[id];
-                        ctx.shade_surface(tid[id] as usize, b[0] as f64, b[1] as f64)
-                    };
-                }
-            });
-        }
-    });
+    {
+        let ctx = &ctx;
+        let tid = &tid;
+        let bary = &bary;
+        crate::par::chunks(&mut color, |first, chunk| {
+            for (k, c) in chunk.iter_mut().enumerate() {
+                let id = first + k;
+                let (x, y) = (id % w, id / w);
+                *c = if tid[id] == u32::MAX {
+                    ctx.background(x as f64 + 0.5, y as f64 + 0.5)
+                } else {
+                    let b = bary[id];
+                    ctx.shade_surface(tid[id] as usize, b[0] as f64, b[1] as f64)
+                };
+            }
+        });
+    }
     // transparent pass (back to front)
     transparent.sort_by(|&a, &b| {
         let ca = (tris[a].p[0] + tris[a].p[1] + tris[a].p[2]) / 3.0;

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "meshora"
+version = "0.2.0"
+description = "3D modeling engine for AI agents: short scripts to textured GLB models with PBR materials"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT OR Apache-2.0" }
+authors = [{ name = "Xudoyberdi Egamberdiyev", email = "xudikk.1@gmail.com" }]
+keywords = ["3d", "gltf", "glb", "procedural", "modeling", "godot", "mcp", "ai"]
+classifiers = [
+  "Programming Language :: Rust",
+  "Programming Language :: Python :: 3",
+  "Topic :: Multimedia :: Graphics :: 3D Modeling",
+  "License :: OSI Approved :: MIT License",
+  "License :: OSI Approved :: Apache Software License",
+]
+
+[project.urls]
+Homepage = "https://github.com/xudikk/meshora"
+
+[project.scripts]
+meshora = "meshora:_cli"
+
+[tool.maturin]
+python-source = "python"
+module-name = "meshora._meshora"
+features = ["pyo3/extension-module"]

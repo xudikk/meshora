@@ -1,0 +1,20 @@
+# Releasing Meshora
+
+1. Set the same version in `Cargo.toml`, `bindings/python/Cargo.toml`, `bindings/python/pyproject.toml`,
+   `bindings/python/python/meshora/__init__.py`, `bindings/wasm/Cargo.toml` and `npm/package.json`.
+2. Push to `main`, then publish a GitHub Release with the tag `vX.Y.Z`.
+3. The Release workflow tests the code, attaches binaries for Linux, macOS and Windows, and
+   publishes to crates.io, PyPI and npm.
+
+## One-time setup (owner only)
+
+- **crates.io:** the first version has to be published by hand (`cargo login`, then
+  `cargo publish -p meshora`). Then in the crate's Settings > Trusted Publishing add
+  repository `xudikk/meshora`, workflow `release.yml`, environment `crates-io`.
+- **PyPI:** in your account, Publishing > Add a pending publisher: project `meshora`, owner
+  `xudikk`, repository `meshora`, workflow `release.yml`, environment `pypi`.
+- **npm:** create an automation access token and save it as the repository secret `NPM_TOKEN`
+  (Settings > Secrets and variables > Actions). After the first publish you can switch to npm
+  trusted publishing and delete the token.
+- In the repository, create the environments `crates-io`, `pypi` and `npm`
+  (Settings > Environments) if you want an approval step before each publish.

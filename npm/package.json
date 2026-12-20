@@ -1,0 +1,15 @@
+{
+  "name": "meshora",
+  "version": "0.2.0",
+  "description": "3D modeling engine for AI agents: short scripts to textured GLB models with PBR materials (WebAssembly, no install of Rust needed)",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "bin": { "meshora": "cli.js" },
+  "files": ["index.js", "index.d.ts", "cli.js", "pkg/", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+  "keywords": ["3d", "gltf", "glb", "procedural", "modeling", "godot", "threejs", "mcp", "ai", "wasm"],
+  "author": "Xudoyberdi Egamberdiyev <xudikk.1@gmail.com>",
+  "license": "MIT OR Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/xudikk/meshora.git" },
+  "homepage": "https://github.com/xudikk/meshora",
+  "engines": { "node": ">=18" }
+}

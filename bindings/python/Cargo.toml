@@ -1,0 +1,15 @@
+[package]
+name = "meshora-python"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Python bindings for Meshora"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "_meshora"
+crate-type = ["cdylib"]
+
+[dependencies]
+meshora = { path = "../.." }
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py38"] }
