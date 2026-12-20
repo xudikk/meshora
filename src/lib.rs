@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod mesh;
 pub mod meshopt;
 pub mod noise;
+pub mod optimize;
 pub mod par;
 pub mod photo;
 pub mod prim;
@@ -86,6 +87,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         }
     };
     bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
+    let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
     let mut cache = glb::TexCache::default();
     let mut report = String::new();
     let mut glb_bytes = None;
@@ -115,6 +117,10 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     if o.glb {
         glb_bytes = Some(bytes);
     }
+    if hidden > 0 {
+        report.push_str(&format!("hidden faces removed: {hidden} triangles\n"));
+    }
+    js["hidden_removed"] = serde_json::json!(hidden);
     for w in &scene.warnings {
         report.push_str(&format!("warning: {w}\n"));
     }

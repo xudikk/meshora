@@ -472,6 +472,8 @@ pub struct Scene {
     pub web: bool,
     /// with the web profile: compress buffers with EXT_meshopt_compression
     pub meshopt: bool,
+    /// remove faces buried inside other closed parts before export
+    pub cull: bool,
     pub warnings: Vec<String>,
 }
 
@@ -485,6 +487,7 @@ struct Ctx {
     tangents: bool,
     web: bool,
     meshopt: bool,
+    cull: bool,
     warnings: Vec<String>,
 }
 
@@ -1454,7 +1457,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, warnings: Vec::new() };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, warnings: Vec::new() };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -1495,6 +1498,8 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         "full" | "godot" => cx.web = false,
                         _ => return err(pos, "profile must be web or full"),
                     },
+                    ("cull", Value::Num(n)) => cx.cull = n > 0.0,
+                    ("cull", Value::Sym(s)) | ("cull", Value::Str(s)) => cx.cull = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("meshopt", Value::Num(n)) => cx.meshopt = n > 0.0,
                     ("meshopt", Value::Sym(s)) | ("meshopt", Value::Str(s)) => cx.meshopt = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("quality", Value::Sym(s)) | ("quality", Value::Str(s)) => match s.as_str() {
@@ -1515,7 +1520,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         }
                         _ => return err(pos, "quality must be low, medium, high or lossless"),
                     },
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt)")),
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt, cull)")),
                 }
             }
             Stmt::Export(items) => {
@@ -1546,5 +1551,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, warnings: cx.warnings })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, warnings: cx.warnings })
 }

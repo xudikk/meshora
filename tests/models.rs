@@ -136,3 +136,17 @@ fn web_profile_is_smaller_and_reads_back() {
     let (lb, hb) = sb.nodes.iter().fold((f64::MAX, f64::MIN), |(l, h), (_, m)| m.tris.iter().flat_map(|t| t.v.iter()).fold((l, h), |(l, h), v| (l.min(v.p.y), h.max(v.p.y))));
     assert!((la - lb).abs() < 1e-4 && (ha - hb).abs() < 1e-4, "bounds moved: {la}..{ha} vs {lb}..{hb}");
 }
+
+#[test]
+fn buried_faces_are_removed() {
+    let r = ok("a = box(1, 1, 1).move(0, 0.5, 0).mat(plastic())\nb = box(1.2, 0.1, 1.2).move(0, 1.05, 0).mat(plastic())\nexport a, b");
+    assert_eq!(r["hidden_removed"], 2, "the top of the lower box is covered by the upper one");
+    let r = ok("set cull = off\na = box(1, 1, 1).move(0, 0.5, 0).mat(plastic())\nb = box(1.2, 0.1, 1.2).move(0, 1.05, 0).mat(plastic())\nexport a, b");
+    assert_eq!(r["hidden_removed"], 0);
+    // a partly covered face stays; only the small box's underside goes
+    let r = ok("a = box(1, 1, 1).move(0, 0.5, 0).mat(plastic())\nb = box(0.4, 0.1, 0.4).move(0, 1.05, 0).mat(plastic())\nexport a, b");
+    assert_eq!(r["hidden_removed"], 2);
+    // glass hides nothing
+    let r = ok("a = box(1, 1, 1).move(0, 0.5, 0).mat(plastic())\nb = box(1.2, 0.1, 1.2).move(0, 1.05, 0).mat(glass())\nexport a, b");
+    assert_eq!(r["hidden_removed"], 0);
+}
