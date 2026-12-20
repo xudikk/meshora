@@ -1,0 +1,62 @@
+{
+ "leather": {
+  "source": "https://ambientcg.com/view?id=Leather037",
+  "size": 0.5,
+  "metal": 0.0
+ },
+ "fabric": {
+  "source": "https://ambientcg.com/view?id=Fabric030",
+  "size": 0.5,
+  "metal": 0.0
+ },
+ "wood": {
+  "source": "https://ambientcg.com/view?id=Wood049",
+  "size": 1.0,
+  "metal": 0.0
+ },
+ "planks": {
+  "source": "https://ambientcg.com/view?id=WoodFloor041",
+  "size": 2.0,
+  "metal": 0.0
+ },
+ "metal": {
+  "source": "https://ambientcg.com/view?id=Metal032",
+  "size": 0.5,
+  "metal": 1.0
+ },
+ "painted": {
+  "source": "https://ambientcg.com/view?id=PaintedMetal004",
+  "size": 1.0,
+  "metal": 0.0
+ },
+ "concrete": {
+  "source": "https://ambientcg.com/view?id=Concrete034",
+  "size": 2.0,
+  "metal": 0.0
+ },
+ "marble": {
+  "source": "https://ambientcg.com/view?id=Marble006",
+  "size": 1.0,
+  "metal": 0.0
+ },
+ "brick": {
+  "source": "https://ambientcg.com/view?id=Bricks059",
+  "size": 2.0,
+  "metal": 0.0
+ },
+ "tiles": {
+  "source": "https://ambientcg.com/view?id=Tiles074",
+  "size": 1.0,
+  "metal": 0.0
+ },
+ "plastic": {
+  "source": "https://ambientcg.com/view?id=Plastic010",
+  "size": 0.5,
+  "metal": 0.0
+ },
+ "rubber": {
+  "source": "https://ambientcg.com/view?id=Rubber004",
+  "size": 0.5,
+  "metal": 0.0
+ }
+}
