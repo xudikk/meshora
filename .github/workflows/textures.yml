@@ -1,0 +1,26 @@
+# Downloads the CC0 photo texture library (ambientCG) into textures/ and commits it.
+# Runs when the fetch script changes, or by hand from the Actions tab.
+name: textures
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/fetch_textures.py]
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download sets
+        run: python3 tools/fetch_textures.py textures
+      - name: Commit
+        run: |
+          git config user.name "Xudoyberdi Egamberdiyev"
+          git config user.email "xudikk.1@gmail.com"
+          git add textures
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "Update photo texture library (ambientCG, CC0)"
+          git pull --rebase origin main
+          git push origin HEAD:main

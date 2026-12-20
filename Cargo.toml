@@ -10,7 +10,7 @@ keywords = ["3d", "gltf", "modeling", "procedural", "mcp"]
 categories = ["graphics", "rendering::data-formats", "game-development", "command-line-utilities"]
 readme = "README.md"
 homepage = "https://github.com/xudikk/meshora"
-exclude = ["/bindings", "/npm", "/godot", "/docs/images", "/.github", "/site"]
+exclude = ["/textures","/tools","/bindings", "/npm", "/godot", "/docs/images", "/.github", "/site"]
 
 [profile.release]
 opt-level = 3
