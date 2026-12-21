@@ -128,7 +128,7 @@ impl Solid {
 
 /// Connected pieces of a mesh (by shared vertex positions): component id per triangle.
 fn components(m: &Mesh) -> (Vec<usize>, usize) {
-    let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut ids: crate::par::FastMap<[i64; 3], usize> = Default::default();
     let mut parent: Vec<usize> = Vec::new();
     fn find(p: &mut Vec<usize>, mut x: usize) -> usize {
         while p[x] != x {
@@ -313,8 +313,68 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
 /// `strict`: also refuse collapses that tilt a face more than about 35 degrees away from
 /// the smooth normals it carries (keeps the shading of a compacted mesh unchanged).
 pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
+    simplify_core(m, ratio, max_err, strict, None, true)
+}
+
+/// Like `simplify` (positions only: normals and texture coordinates are left for the caller
+/// to recompute), but large meshes are first simplified in 8 fixed regions on separate
+/// threads (vertices shared between regions stay put, so no cracks open), then once more
+/// as a whole. Same result for any number of threads.
+pub fn simplify_fast(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
+    if m.tris.len() < 16000 {
+        return simplify(m, ratio, max_err);
+    }
+    let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = -lo;
+    for t in &m.tris {
+        for v in &t.v {
+            lo = lo.min(v.p);
+            hi = hi.max(v.p);
+        }
+    }
+    let mid = (lo + hi) * 0.5;
+    let tf = crate::par::Tick::now();
+    let region = |t: &crate::mesh::Tri| {
+        let c = (t.v[0].p + t.v[1].p + t.v[2].p) / 3.0;
+        (c.x > mid.x) as usize | (((c.y > mid.y) as usize) << 1) | (((c.z > mid.z) as usize) << 2)
+    };
+    // a corner shared by triangles of two regions lies within 2/3 of an edge of a split
+    // plane: pin every corner that close (pinning a few more only leaves them to the last pass)
+    let mut edge = 0.0f64;
+    for t in &m.tris {
+        for k in 0..3 {
+            edge = edge.max((t.v[k].p - t.v[(k + 1) % 3].p).len());
+        }
+    }
+    let reach = edge * 0.7 + 1e-9;
+    let pin = move |p: V3| (p.x - mid.x).abs() < reach || (p.y - mid.y).abs() < reach || (p.z - mid.z).abs() < reach;
+    let mut work: Vec<(usize, Mesh)> = (0..8).map(|r| (r, Mesh::new())).collect();
+    crate::par::chunks_n(&mut work, 1, |_, ch| {
+        for (r, o) in ch.iter_mut() {
+            let mut s = Mesh::new();
+            s.tris = m.tris.iter().filter(|t| region(t) == *r).cloned().collect();
+            if !s.tris.is_empty() {
+                *o = simplify_core(&s, ratio * 1.6, max_err, false, Some(&pin), false);
+            }
+        }
+    });
+    let target = (m.tris.len() as f64 * ratio).ceil();
+    let mut merged = Mesh::new();
+    for (_, o) in work {
+        merged.tris.extend(o.tris);
+    }
+    let r2 = (target / merged.tris.len().max(1) as f64).min(1.0);
+    if std::env::var_os("MESHORA_DEBUG").is_some() {
+        eprintln!("  simplify_fast: {} -> {} in regions, then -> {target} ({:.0} ms so far)", m.tris.len(), merged.tris.len(), tf.ms());
+    }
+    simplify_core(&merged, r2, max_err, false, None, false)
+}
+
+/// `attrs`: carry normals, texture coordinates and dirt over to moved corners (off when
+/// the caller recomputes them, as blend does).
+fn simplify_core(m: &Mesh, ratio: f64, max_err: f64, strict: bool, lock: Option<&(dyn Fn(V3) -> bool + Sync)>, attrs: bool) -> Mesh {
     let tm = crate::par::Tick::now();
-    let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut ids: crate::par::FastMap<[i64; 3], usize> = Default::default();
     let mut pos: Vec<V3> = Vec::new();
     let mut tris: Vec<[usize; 3]> = Vec::new();
     for t in &m.tris {
@@ -329,6 +389,10 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
         tris.push(r);
     }
     let nv = pos.len();
+    let pinned: Vec<bool> = match lock {
+        Some(l) => pos.iter().map(|p| l(*p)).collect(),
+        None => Vec::new(),
+    };
     let orig = tris.clone();
     let mut alive = vec![true; tris.len()];
     let mut vt: Vec<Vec<usize>> = vec![Vec::new(); nv];
@@ -420,6 +484,9 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
         if dead[u] || dead[v] || ver[u] != vu || ver[v] != vv {
             continue;
         }
+        if !pinned.is_empty() && pinned[u] {
+            continue;
+        }
         // very busy vertices make every later collapse slow and give slivers: skip
         if vt[u].len() + vt[v].len() > 40 {
             continue;
@@ -493,6 +560,17 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
     }
     // corners that moved onto another vertex take that vertex's normal, dirt and texture
     // coordinate when they are close (so the exporter can share one vertex between them)
+    if !attrs {
+        let mut out = Mesh::new();
+        out.tris = m.tris.iter().enumerate().filter(|(ti, _)| alive[*ti]).map(|(ti, t)| {
+            let mut nt = t.clone();
+            for k in 0..3 {
+                nt.v[k].p = pos[tris[ti][k]];
+            }
+            nt
+        }).collect();
+        return out;
+    }
     let mut home: Vec<Vec<crate::mesh::Vertex>> = vec![Vec::new(); nv];
     for (ti, t) in m.tris.iter().enumerate() {
         if !alive[ti] {

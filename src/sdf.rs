@@ -4,7 +4,6 @@
 //! projected onto the exact surface and simplified where it is flat.
 use crate::math::*;
 use crate::mesh::*;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A basic shape in its own coordinates (centred like the primitive that made it).
@@ -565,13 +564,17 @@ impl Shape {
                 // makes it close to a true distance near the surface
                 let pw = 2.0 / e;
                 let u = [p.x.abs() / a.x, p.y.abs() / a.y, p.z.abs() / a.z];
-                let s: f64 = u.iter().map(|x| x.powf(pw)).sum();
+                // u^pw once per axis; u^(pw-1) = u^pw / u and s^(e/2-1) = s^(e/2) / s
+                // (half the powf calls: this runs a million times per cushion)
+                let up = u.map(|x| if x > 0.0 { x.powf(pw) } else { 0.0 });
+                let s: f64 = up[0] + up[1] + up[2];
                 if s < 1e-24 {
                     return -a.x.min(a.y).min(a.z);
                 }
                 let fval = s.powf(e / 2.0);
-                let c = s.powf(e / 2.0 - 1.0);
-                let g = v3(c * u[0].powf(pw - 1.0) / a.x, c * u[1].powf(pw - 1.0) / a.y, c * u[2].powf(pw - 1.0) / a.z).len();
+                let c = fval / s;
+                let d1 = |k: usize| if u[k] > 0.0 { up[k] / u[k] } else { 0.0 };
+                let g = v3(c * d1(0) / a.x, c * d1(1) / a.y, c * d1(2) / a.z).len();
                 let lin = (fval - 1.0) / g.max(1e-9);
                 // far away, fall back to the scaled form (never larger than the distance)
                 if fval > 2.0 { lin.min((fval - 1.0) * a.x.max(a.y).max(a.z)) } else { lin }
@@ -689,6 +692,9 @@ pub struct Field {
     pub cut: Vec<Piece>,
     boxes: Vec<(V3, V3)>,
     cut_boxes: Vec<(V3, V3)>,
+    /// edge index for long extruded outlines (splines, gears), per added / cut piece
+    fast: Vec<Option<Arc<PolyIndex>>>,
+    cut_fast: Vec<Option<Arc<PolyIndex>>>,
     pub k: f64,
     pub kc: f64,
 }
@@ -702,27 +708,60 @@ impl Field {
     pub fn new(add: Vec<Piece>, cut: Vec<Piece>, k: f64, kc: f64) -> Field {
         let boxes = add.iter().map(|p| p.bounds()).collect();
         let cut_boxes = cut.iter().map(|p| p.bounds()).collect();
-        Field { add, cut, boxes, cut_boxes, k, kc }
+        let idx = |v: &Vec<Piece>| -> Vec<Option<Arc<PolyIndex>>> {
+            v.iter()
+                .map(|p| match &*p.shape {
+                    Shape::Extrude { poly, .. } if poly.len() > 32 => Some(Arc::new(PolyIndex::new(poly))),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (fast, cut_fast) = (idx(&add), idx(&cut));
+        Field { add, cut, boxes, cut_boxes, fast, cut_fast, k, kc }
+    }
+    #[inline]
+    fn piece_dist(pc: &Piece, ix: &Option<Arc<PolyIndex>>, p: V3) -> f64 {
+        match (ix, &*pc.shape) {
+            (Some(ix), Shape::Extrude { hd, round, .. }) => {
+                let q = pc.inv.point(p);
+                let d2 = ix.query(q.x, q.y).0 + round;
+                let wz = q.z.abs() - (hd - round);
+                (len2(d2.max(0.0), wz.max(0.0)) + d2.max(wz).min(0.0) - round) * pc.k
+            }
+            _ => pc.dist(p),
+        }
+    }
+    /// How much farther than the true distance `dist` may read (1 = never).
+    pub fn slack(&self) -> f64 {
+        fn of(s: &Shape) -> f64 {
+            match s {
+                Shape::Super { .. } => 2.5,
+                Shape::Blend(f) => f.slack(),
+                Shape::Edged { base, .. } => of(base),
+                _ => 1.0,
+            }
+        }
+        self.add.iter().chain(&self.cut).map(|p| of(&p.shape) / p.aniso.max(0.05)).fold(1.0, f64::max).min(4.0)
     }
     /// The soft union of the added pieces (before cuts).
     pub fn union_dist(&self, p: V3) -> f64 {
         let mut d = f64::INFINITY;
-        for (pc, b) in self.add.iter().zip(&self.boxes) {
+        for ((pc, b), ix) in self.add.iter().zip(&self.boxes).zip(&self.fast) {
             // a piece further away than the blend reach cannot change the result
             if box_dist(p, b) * pc.aniso > d + self.k {
                 continue;
             }
-            d = smin(d, pc.dist(p), self.k);
+            d = smin(d, Field::piece_dist(pc, ix, p), self.k);
         }
         d
     }
     pub fn dist(&self, p: V3) -> f64 {
         let mut d = self.union_dist(p);
-        for (pc, b) in self.cut.iter().zip(&self.cut_boxes) {
+        for ((pc, b), ix) in self.cut.iter().zip(&self.cut_boxes).zip(&self.cut_fast) {
             if box_dist(p, b) * pc.aniso > -d + self.kc {
                 continue;
             }
-            d = -smin(-d, pc.dist(p), self.kc);
+            d = -smin(-d, Field::piece_dist(pc, ix, p), self.kc);
         }
         d
     }
@@ -857,13 +896,19 @@ fn mesh_with(f: &Field, h: f64, sharp: bool) -> Mesh {
         }
     }
     let half_diag = (B as f64) * h * 0.5 * 3f64.sqrt();
+    // the cushion's distance is an estimate that can read up to about twice too far near
+    // flat, thin cushions: widen the test there so no block with surface is skipped
+    let slack = f.slack();
     crate::par::chunks(&mut blocks, |_, ch| {
         for b in ch.iter_mut() {
             let c = corner((b.0[0] * B) as i64, (b.0[1] * B) as i64, (b.0[2] * B) as i64) + v3(1., 1., 1.) * (B as f64 * h * 0.5);
-            b.1 = f.dist(c).abs() <= half_diag + h;
+            b.1 = f.dist(c).abs() <= (half_diag + h) * slack;
         }
     });
+    let nblocks = blocks.len();
     let active: Vec<[usize; 3]> = blocks.into_iter().filter(|b| b.1).map(|b| b.0).collect();
+    let tdbg = crate::par::Tick::now();
+    let nact = active.len();
     // 2. per block: corner values and one vertex per cell the surface crosses
     struct Out {
         verts: Vec<([i64; 3], V3)>,
@@ -972,7 +1017,12 @@ fn mesh_with(f: &Field, h: f64, sharp: bool) -> Mesh {
                             // project onto the surface (two Newton steps, kept inside the cell)
                             for _ in 0..2 {
                                 let d = f.dist(p);
-                                let gr = f.grad(p, h * 0.05);
+                                if d.abs() < h * 0.002 {
+                                    break;
+                                }
+                                // one-sided differences: 4 field reads per step instead of 7
+                                let e = h * 0.05;
+                                let gr = v3(f.dist(p + v3(e, 0., 0.)) - d, f.dist(p + v3(0., e, 0.)) - d, f.dist(p + v3(0., 0., e)) - d) / e;
                                 let l2 = gr.dot(gr);
                                 if l2 < 1e-20 {
                                     break;
@@ -988,8 +1038,11 @@ fn mesh_with(f: &Field, h: f64, sharp: bool) -> Mesh {
             *o = Some(out);
         }
     });
+    if std::env::var_os("MESHORA_DEBUG").is_some() {
+        eprintln!("  mesh: {nblocks} blocks, {nact} active, cells {:.0} ms", tdbg.ms());
+    }
     // 3. join: one quad around every crossing edge
-    let mut index: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut index: crate::par::FastMap<[i64; 3], usize> = Default::default();
     let mut pos: Vec<V3> = Vec::new();
     let mut edges = Vec::new();
     for (_, o) in work {
@@ -1017,6 +1070,9 @@ fn mesh_with(f: &Field, h: f64, sharp: bool) -> Mesh {
             q.reverse();
         }
         quads.push(q);
+    }
+    if std::env::var_os("MESHORA_DEBUG").is_some() {
+        eprintln!("  mesh: joined {:.0} ms", tdbg.ms());
     }
     let mut m = Mesh::new();
     for q in quads {
@@ -1074,6 +1130,26 @@ pub fn paint(f: &Field, m: &mut Mesh) {
     let one_mat = f.add.iter().all(|p| p.mat == f.add[0].mat && p.shape.field().is_none());
     let mut tris = std::mem::take(&mut m.tris);
     let mut parts: Vec<Vec<Tri>> = Vec::new();
+    // nearest distances once per shared corner (a corner sits in about six triangles)
+    let key = |p: V3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    let mut slot: crate::par::FastMap<[u64; 3], usize> = Default::default();
+    let mut uniq: Vec<(V3, Vec<(Option<usize>, f64)>)> = Vec::new();
+    if !one_mat {
+        for t in &tris {
+            for v in &t.v {
+                let n = uniq.len();
+                if *slot.entry(key(v.p)).or_insert(n) == n {
+                    uniq.push((v.p, Vec::new()));
+                }
+            }
+        }
+        crate::par::chunks(&mut uniq, |_, ch| {
+            for (p, n) in ch.iter_mut() {
+                *n = near(*p);
+            }
+        });
+    }
+    let near_of = |p: V3| -> Vec<(Option<usize>, f64)> { slot.get(&key(p)).map(|&i| uniq[i].1.clone()).unwrap_or_else(|| near(p)) };
     {
         let mut chunks: Vec<(Vec<Tri>, Vec<Tri>)> = tris.chunks(512).map(|c| (c.to_vec(), Vec::new())).collect();
         crate::par::chunks(&mut chunks, |_, ch| {
@@ -1085,7 +1161,7 @@ pub fn paint(f: &Field, m: &mut Mesh) {
                         out.push(t);
                         continue;
                     }
-                    let n: Vec<Vec<(Option<usize>, f64)>> = t.v.iter().map(|v| near(v.p)).collect();
+                    let n: Vec<Vec<(Option<usize>, f64)>> = t.v.iter().map(|v| near_of(v.p)).collect();
                     let l: Vec<Option<usize>> = n.iter().map(|x| best(x)).collect();
                     if l[0] == l[1] && l[1] == l[2] {
                         let mut t = t.clone();
@@ -1220,5 +1296,29 @@ mod tests {
         assert!(m.tris.len() > 1000);
         assert_eq!(far, 0, "vertices off the surface");
         assert_eq!(bad, 0, "normals against faces");
+    }
+
+    #[test]
+    fn thin_flat_cushion_mesh_is_closed() {
+        // a flat, thin cushion on a pad (the 0.8 gaming chair seat): the cushion distance
+        // reads too far above its flat top, which used to skip whole blocks (holes)
+        let pad = Piece::new(Shape::Super { a: v3(0.24, 0.05, 0.25), e: 0.28 });
+        let mut top = Piece::new(Shape::Super { a: v3(0.08, 0.014, 0.22), e: 0.45 });
+        top = top.transformed(&M4::translate(v3(0.0, 0.048, 0.015)));
+        let f = Field::new(vec![pad, top], vec![], 0.02, 0.02);
+        for h in [0.0049, 0.0064, 0.008] {
+            let m = mesh(&f, h, 1);
+            let key = |p: V3| [(p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64, (p.z * 1e6).round() as i64];
+            let mut edges: std::collections::HashMap<([i64; 3], [i64; 3]), i32> = Default::default();
+            for t in &m.tris {
+                for k in 0..3 {
+                    let (a, b) = (key(t.v[k].p), key(t.v[(k + 1) % 3].p));
+                    let e = if a < b { (a, b) } else { (b, a) };
+                    *edges.entry(e).or_default() += 1;
+                }
+            }
+            let open = edges.values().filter(|&&c| c != 2).count();
+            assert_eq!(open, 0, "open edges at cell {h}");
+        }
     }
 }

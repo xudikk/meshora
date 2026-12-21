@@ -1934,7 +1934,9 @@ impl Ctx {
         let detail = (self.texsize as f64 / 512.0).sqrt();
         let h = match cell {
             Some(c) if c > 0.0 => c.max(ext / 600.0),
-            _ => (ext / (110.0 * detail)).min(thin / 2.5).max(ext / (320.0 * detail)).max(0.0005),
+            // 0.9: 85 cells across and half the thinnest part (was 110 and 1/2.5): the same
+            // look after simplification (checked side by side), about 1.7x fewer field reads
+            _ => (ext / (85.0 * detail)).min(thin / 2.0).max(ext / (320.0 * detail)).max(0.0005),
         };
         let dbg = std::env::var_os("MESHORA_DEBUG").is_some();
         let t0 = crate::par::Tick::now();
@@ -1944,7 +1946,7 @@ impl Ctx {
         let t2 = t0.ms();
         let n0 = m.tris.len();
         if m.tris.len() > 2000 {
-            m = crate::optimize::simplify(&m, 0.08, h * tol);
+            m = crate::optimize::simplify_fast(&m, 0.08, h * tol);
         }
         let t3 = t0.ms();
         crate::sdf::finish(&f, &mut m, h, 1);
@@ -2002,7 +2004,7 @@ impl Ctx {
         let mut mm = crate::sdf::mesh_sharp(f, h);
         crate::sdf::paint(f, &mut mm);
         if mm.tris.len() > 2000 {
-            mm = crate::optimize::simplify(&mm, 0.08, h * 0.05);
+            mm = crate::optimize::simplify_fast(&mm, 0.08, h * 0.05);
         }
         crate::sdf::finish_sharp(f, &mut mm, h, 1);
         mm

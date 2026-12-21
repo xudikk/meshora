@@ -141,13 +141,14 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     if scene.split && !scene.merge {
         scene.instances = optimize::find_instances(&scene.nodes, &scene.part_names);
     }
-    let tb = Clock::start();
-    bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
-    let ms_bake = tb.ms();
     let tk = Clock::start();
     // compact first, while every part is still closed (the CAD exports want solids)
     let compacted = optimize::compact(&mut scene.nodes, scene.compact);
     let ms_compact = tk.ms();
+    // dirt is baked on the final (compacted) corners: same look, a third of the rays
+    let tb = Clock::start();
+    bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
+    let ms_bake = tb.ms();
     let tc = Clock::start();
     let checked = if o.check { Some(check::check(&scene)) } else { None };
     let check_ms = tc.ms();

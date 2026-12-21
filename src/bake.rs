@@ -146,7 +146,7 @@ pub fn bake(nodes: &mut [(String, Mesh)], mats: &mut [Material], strength: f64) 
     let floor = lo.y;
 
     // unique (position, normal) pairs
-    let mut keys: HashMap<[i64; 6], usize> = HashMap::new();
+    let mut keys: crate::par::FastMap<[i64; 6], usize> = Default::default();
     let mut work: Vec<(V3, V3)> = Vec::new();
     let mut wear_ok: Vec<bool> = Vec::new();
     let key = |p: V3, n: V3| [(p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64, (n.x * 100.0).round() as i64, (n.y * 100.0).round() as i64, (n.z * 100.0).round() as i64];
