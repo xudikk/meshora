@@ -38,6 +38,39 @@ digits and signs such as $ € £ ₽ № ° © ®. `size` is the height of capi
 centred on the origin facing +Z, `\n` starts a new line, `align: left|center|right`.
 `depth: 0` gives a flat decal: lay it 1 mm in front of a surface for printed labels.
 
+## Parts and editing
+
+Every named shape is its own mesh (a child node) in the .glb, so Godot and Blender list it and
+you can select, move or change it alone. Names come from the variables: `arm = box(...) + box(...)`
+is one part called `arm`; `arms = arm.mirror(x)` gives `arm_l` and `arm_r` (left and right as seen
+from the front) under a group node `arms`; `.array(...)` and `.radial(...)` copies are numbered
+`caster_1`, `caster_2`, ... Shapes without a name of their own take the name they are exported
+under. A cut (`a - b`) or a `blend(...)` is one part. Copies that are exact moved or rotated
+duplicates (array, radial) are stored once and placed by their node's transform, so five casters
+cost the file one caster. `set parts = off` writes one mesh per exported name, as before.
+
+## Compact geometry
+
+Before export every part is simplified on its own: flat areas keep a few large triangles and
+curved areas keep the triangles their curve needs. The surface moves at most about 0.8 mm on a
+30 cm part (less on small parts), corners keep their normals, texture coordinates and dirt, so
+the model looks the same with 2-4 times fewer triangles. Surface detail made by `.wrinkle` keeps its own, finer limit. `set compact = low` keeps more detail,
+`high` removes more, `off` keeps every triangle.
+
+## Drawings and CAD (SVG, STEP)
+
+`meshora build chair.meshora --svg chair.svg --step chair.step` (MCP: `svg: true`, `step: true`
+with `save`) also writes:
+
+- **SVG drawing**: an A3 sheet in millimeters with front, top and right views (third-angle
+  projection, hidden lines removed, a standard scale such as 1:10), an isometric view, overall
+  width, height and depth, and a title block. Outlines and creases are thick lines; borders
+  between materials are thin.
+- **STEP (AP214)**: an assembly with one named part per mesh part, each a closed solid
+  (or a surface model if the part is open), flat faces merged into polygons, millimeters, and the
+  colour of each part's main material. Opens in FreeCAD, Fusion 360, SolidWorks, Onshape and
+  other CAD programs. The faces are the model's facets (no curved CAD surfaces).
+
 ## File size
 
 Models keep positions, normals, texture coordinates and dirt colours; tangents are left out

@@ -17,7 +17,9 @@ fn tools() -> Value {
                 "image": {"type": "boolean", "description": "return the PNG preview, default true"},
                 "profile": {"type": "string", "enum": ["full", "web"], "description": "web: smaller file for three.js (needs MeshoptDecoder); full: Godot, Blender, any viewer (default)"},
                 "merge": {"type": "boolean", "description": "join all parts into one mesh: one draw call per material (best for many copies)"},
-                "lods": {"type": "integer", "minimum": 0, "maximum": 3, "description": "also save this many lower-detail copies next to the .glb (name.lod1.glb ...)"}
+                "lods": {"type": "integer", "minimum": 0, "maximum": 3, "description": "also save this many lower-detail copies next to the .glb (name.lod1.glb ...)"},
+                "svg": {"type": "boolean", "description": "also save a technical drawing (front, top, side, iso views with sizes) as name.svg"},
+                "step": {"type": "boolean", "description": "also save name.step for CAD (FreeCAD, Fusion, SolidWorks): one solid per part, millimeters"}
             }, "required": ["script"]}
         },
         {
@@ -54,6 +56,8 @@ fn call(name: &str, args: &Value) -> Value {
                     lods: args["lods"].as_u64().map(|n| n as usize),
                     web: args["profile"].as_str().map(|p| p == "web"),
                     merge: args["merge"].as_bool(),
+                    svg: save.is_some() && args["svg"].as_bool().unwrap_or(false),
+                    step: save.is_some() && args["step"].as_bool().unwrap_or(false),
                 },
             );
             if !r.ok {
@@ -69,6 +73,16 @@ fn call(name: &str, args: &Value) -> Value {
                     let lp = format!("{}.lod{}.glb", path.trim_end_matches(".glb"), i + 1);
                     if let Err(e) = std::fs::write(&lp, b) {
                         return text(format!("{report}error: cannot write {lp}: {e}"), true);
+                    }
+                }
+                let stem = path.trim_end_matches(".glb").to_string();
+                for (ext, data) in [("svg", &r.svg), ("step", &r.step)] {
+                    if let Some(d) = data {
+                        let p = format!("{stem}.{ext}");
+                        if let Err(e) = std::fs::write(&p, d) {
+                            return text(format!("{report}error: cannot write {p}: {e}"), true);
+                        }
+                        report.push_str(&format!("saved {p}\n"));
                     }
                 }
                 let abs = std::fs::canonicalize(&path).map(|p| p.display().to_string()).unwrap_or(path);

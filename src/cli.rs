@@ -18,6 +18,7 @@ usage:
                 [--grid] [--size 1024x768] [--ssaa 2] [--angle AZ,EL] [--json]
                 [--web] [--lod N] [--merge]   web: smaller file for three.js; lod: also write N
                 lower-detail copies; merge: one mesh, one draw call per material
+                [--svg drawing.svg] [--step part.step]   technical drawing / CAD file (mm)
   meshora check <script.meshora | -> [--json]   parse + evaluate, print stats or the first error
   (use - to read the script from stdin; --json prints one machine-readable line)
   meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid]
@@ -39,6 +40,8 @@ pub fn run(args: Vec<String>) {
     let mut input: Option<String> = None;
     let mut out: Option<String> = None;
     let mut preview: Option<String> = None;
+    let mut svg_out: Option<String> = None;
+    let mut step_out: Option<String> = None;
     let mut o = BuildOpts::default();
     let mut json_out = false;
     let mut short = false;
@@ -60,6 +63,8 @@ pub fn run(args: Vec<String>) {
                 })
             }
             "--grid" => o.grid = true,
+            "--svg" => svg_out = Some(val()),
+            "--step" => step_out = Some(val()),
             "--web" => o.web = Some(true),
             "--full" => o.web = Some(false),
             "--merge" => o.merge = Some(true),
@@ -121,6 +126,8 @@ pub fn run(args: Vec<String>) {
             let path = input.unwrap_or_else(|| usage());
             let src = read(&path);
             o.preview = preview.is_some();
+            o.svg = svg_out.is_some();
+            o.step = step_out.is_some();
             let r = build(&src, o);
             let mut js = r.json.clone();
             if !r.ok {
@@ -143,12 +150,23 @@ pub fn run(args: Vec<String>) {
                 write(Path::new(p), png);
                 js["preview"] = serde_json::json!(p);
             }
+            let mut extra = Vec::new();
+            for (key, path, data) in [("svg", &svg_out, &r.svg), ("step", &step_out, &r.step)] {
+                if let (Some(p), Some(d)) = (path, data) {
+                    write(Path::new(p), d.as_bytes());
+                    js[key] = serde_json::json!(p);
+                    extra.push(p.clone());
+                }
+            }
             if json_out {
                 sayln!("{js}");
             } else {
                 say!("{}", r.report);
                 sayln!("wrote {}", out.display());
                 if let Some(p) = preview {
+                    sayln!("wrote {p}");
+                }
+                for p in extra {
                     sayln!("wrote {p}");
                 }
             }

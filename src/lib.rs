@@ -7,6 +7,7 @@
 //! assert!(out.glb.unwrap().starts_with(b"glTF"));
 //! ```
 pub mod bake;
+pub mod cad;
 pub mod cli;
 pub mod csg;
 pub mod docs;
@@ -32,6 +33,10 @@ pub struct BuildResult {
     /// lower-detail copies of the model (LOD 1, 2, ...), when asked for
     pub lods: Vec<Vec<u8>>,
     pub png: Option<Vec<u8>>,
+    /// technical drawing (front, top, side, isometric) when asked for
+    pub svg: Option<String>,
+    /// STEP (AP214) file for CAD programs when asked for
+    pub step: Option<String>,
     pub report: String,
     pub ok: bool,
     /// machine-readable summary (for --json and MCP)
@@ -53,11 +58,15 @@ pub struct BuildOpts {
     pub web: Option<bool>,
     /// override `set merge`
     pub merge: Option<bool>,
+    /// also make an SVG drawing
+    pub svg: bool,
+    /// also make a STEP file
+    pub step: bool,
 }
 
 impl Default for BuildOpts {
     fn default() -> Self {
-        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None }
+        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None, svg: false, step: false }
     }
 }
 
@@ -75,6 +84,8 @@ pub fn build(src: &str, o: BuildOpts) -> BuildResult {
         glb: None,
         lods: Vec::new(),
         png: None,
+        svg: None,
+        step: None,
         report: "internal error while building (please report the script)".into(),
         ok: false,
         json: serde_json::json!({"ok": false, "error": {"line": 0, "col": 0, "message": "internal error"}}),
@@ -91,6 +102,8 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
                 glb: None,
                 lods: Vec::new(),
                 png: None,
+                svg: None,
+                step: None,
                 report: format!("error: {e}\n"),
                 ok: false,
                 json: serde_json::json!({"ok": false, "error": {"line": e.line, "col": e.col, "message": e.msg}}),
@@ -110,8 +123,19 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         scene.instances = optimize::find_instances(&scene.nodes, &scene.part_names);
     }
     bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
-    let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
+    // compact first, while every part is still closed (the CAD exports want solids)
     let compacted = optimize::compact(&mut scene.nodes, scene.compact);
+    let (mut svg, mut step) = (None, None);
+    if o.svg || o.step {
+        let cad = scene.clone_shallow();
+        if o.svg {
+            svg = Some(cad::svg(&cad));
+        }
+        if o.step {
+            step = Some(cad::step(&cad, &format!("{}.step", scene.name)));
+        }
+    }
+    let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
     if scene.merge && scene.nodes.len() > 1 {
         let mut all = mesh::Mesh::new();
         for (_, m) in scene.nodes.drain(..) {
@@ -197,7 +221,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         report.push_str(&format!("time: {:.0} ms\n", ms));
     }
     js["ms"] = serde_json::json!(ms.round());
-    BuildResult { glb: glb_bytes, lods, png, report, ok: true, json: js }
+    BuildResult { glb: glb_bytes, lods, png, svg, step, report, ok: true, json: js }
 }
 
 

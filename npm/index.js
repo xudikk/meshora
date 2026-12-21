@@ -73,6 +73,8 @@ function build(script, opts = {}) {
     png: o.png.length ? Buffer.from(o.png) : null,
   };
   o.free();
+  if (out.ok && opts.svg) out.svg = wasm.cad(String(script), 'svg');
+  if (out.ok && opts.step) out.step = wasm.cad(String(script), 'step');
   return out;
 }
 

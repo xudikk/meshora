@@ -22,4 +22,5 @@ back = blend(extrude(outline, 0.1, round: 3cm).mat(blk), box(0.05, 0.7, 0.03, ro
 back = back.rotate(-10, 0, 0).move(0, 0.92, -0.24)
 export seat, back
 
-Check a build: meshora build chair.meshora -o chair.glb --preview chair.png (prints size, triangles, warnings). Errors name the line and the fix.
+Each named shape (and each mirror/array/radial copy) is its own mesh in the .glb: name pieces you want to edit on their own.
+Check a build: meshora build chair.meshora -o chair.glb --preview chair.png (prints size, triangles, warnings; add --svg chair.svg --step chair.step for a drawing and a CAD file). Errors name the line and the fix.

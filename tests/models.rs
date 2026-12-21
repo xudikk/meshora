@@ -160,3 +160,71 @@ fn llms_files_are_current() {
     let full = std::fs::read_to_string(format!("{root}/llms-full.txt")).unwrap();
     assert_eq!(full.trim_end(), meshora::docs::reference().trim_end(), "llms-full.txt is out of date: run `meshora docs > llms-full.txt`");
 }
+
+fn glb_json(glb: &[u8]) -> serde_json::Value {
+    let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    serde_json::from_slice(&glb[20..20 + n]).unwrap()
+}
+
+const CHAIR_BASE: &str = "met = chrome(#d0d0d0)\nrub = rubber(#111111)\npl = plastic(#1a1a1a)\nspoke = box(0.045, 0.035, 0.30, round: 1cm).move(0, 0.09, 0.17).mat(met)\ncaster = cylinder(0.03, 0.025, round: 0.5cm).rotate(0, 0, 90).move(0, 0.03, 0.31).mat(rub)\nlegs = (spoke + caster).radial(5)\narm = box(0.04, 0.26, 0.05, round: 0.8cm).move(0.3, 0.54, 0).mat(pl)\narms = arm.mirror(x)\nexport legs, arms";
+
+#[test]
+fn named_parts_become_separate_meshes() {
+    let r = build(CHAIR_BASE, BuildOpts::default());
+    assert!(r.ok, "{}", r.report);
+    let j = glb_json(r.glb.as_ref().unwrap());
+    let names: Vec<&str> = j["nodes"].as_array().unwrap().iter().map(|n| n["name"].as_str().unwrap()).collect();
+    for want in ["spoke_1", "spoke_5", "caster_3", "arm_l", "arm_r", "legs", "arms"] {
+        assert!(names.contains(&want), "{want} missing in {names:?}");
+    }
+    // radial copies are stored once: 2 meshes for 10 leg parts, plus 2 arms
+    assert_eq!(j["meshes"].as_array().unwrap().len(), 4);
+    assert_eq!(r.json["copies"].as_u64().unwrap(), 8);
+    let flat = build(&format!("set parts = off\n{CHAIR_BASE}"), BuildOpts::default());
+    assert_eq!(glb_json(flat.glb.as_ref().unwrap())["meshes"].as_array().unwrap().len(), 2);
+    // the copies come back at their own places
+    let back = meshora::glb::import(r.glb.as_ref().unwrap()).unwrap();
+    let tris: usize = back.nodes.iter().map(|(_, m)| m.tris.len()).sum();
+    assert_eq!(tris as u64, r.json["triangles"].as_u64().unwrap());
+}
+
+#[test]
+fn compact_removes_flat_triangles_and_is_repeatable() {
+    let src = "s = blend(cushion(0.5, 0.1, 0.5).mat(leather(#151515)), capsule(0.045, 0.48).rotate(90, 0, 0).move(0.23, 0.02, 0).mat(leather(#c4161c)).mirror(x), r: 3cm)\nexport s";
+    let off = ok(&format!("set compact = off\n{src}"));
+    let on = ok(src);
+    let (a, b) = (off["triangles"].as_u64().unwrap(), on["triangles"].as_u64().unwrap());
+    assert!(b * 2 < a, "compact should at least halve the triangles ({a} -> {b})");
+    for k in 0..3 {
+        assert!((off["size_m"][k].as_f64().unwrap() - on["size_m"][k].as_f64().unwrap()).abs() < 0.002);
+    }
+    let again = ok(src);
+    assert_eq!(on["triangles"], again["triangles"]);
+    assert_eq!(on["kb"], again["kb"]);
+}
+
+#[test]
+fn svg_drawing_and_step_file() {
+    let r = build(CHAIR_BASE, BuildOpts { svg: true, step: true, ..BuildOpts::default() });
+    assert!(r.ok);
+    let svg = r.svg.unwrap();
+    assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
+    for t in ["FRONT", "TOP", "RIGHT", "ISO", "Scale 1:"] {
+        assert!(svg.contains(t), "{t} missing in the drawing");
+    }
+    let step = r.step.unwrap();
+    assert!(step.starts_with("ISO-10303-21;") && step.trim_end().ends_with("END-ISO-10303-21;"));
+    // every part is a closed solid with its own product
+    assert_eq!(step.matches("MANIFOLD_SOLID_BREP(").count(), 12);
+    assert!(step.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE('arm_l'"));
+    // every entity that is used is defined
+    let defined: std::collections::HashSet<&str> = step.lines().filter_map(|l| l.strip_prefix('#').and_then(|l| l.split('=').next())).collect();
+    for l in step.lines() {
+        for (i, _) in l.match_indices('#') {
+            let id: String = l[i + 1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !id.is_empty() && !l.starts_with("FILE") {
+                assert!(defined.contains(id.as_str()), "#{id} is used but not defined");
+            }
+        }
+    }
+}

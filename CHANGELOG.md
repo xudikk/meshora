@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.0 (2026-12-21)
+
+### Added
+- Separate, named parts: every named shape is its own mesh (child node) in the .glb.
+  `arm = box(...) + box(...)` is one part `arm`; `arms = arm.mirror(x)` gives `arm_l` and `arm_r`
+  under a group node `arms`; array and radial copies are numbered (`caster_1` ...). Shapes with
+  no name of their own take their export name. `set parts = off` keeps one mesh per export.
+- Shared copies: exact moved or rotated copies (array, radial) are stored once and placed by
+  their node's matrix, in both profiles. The report shows drawn and stored triangles.
+- `--svg drawing.svg`: an A3 drawing in millimeters with front, top and right views
+  (third-angle projection, hidden lines removed, standard scale), an isometric view, overall
+  sizes and a title block.
+- `--step model.step`: STEP AP214 assembly with one named product per part, each a closed
+  solid (or a surface model when open), coplanar triangles merged into flat faces, part colours.
+  Checked with OpenCascade.
+- MCP tool: `svg` and `step` options (with `save`). npm: `build(script, {svg, step})`, `--svg`,
+  `--step`; WebAssembly: `cad(script, "svg" | "step")`.
+
+### Changed
+- Compact geometry: before export each part is simplified on its own within a small error
+  (`set compact = off | low | medium | high`, default medium). Corners keep their normals,
+  texture coordinates and dirt, so vertices stay shared and textures do not smear; `.wrinkle`
+  detail keeps a finer limit. Gaming chair example 33,630 -> 10,319 triangles,
+  1,178 -> 448 KB (web 213 KB); token-test chair 15,667 -> 2,733 stored triangles,
+  9,119 -> 1,967 vertices, 507 -> 190 KB (web 96 KB, Sculta 105 KB).
+- Simplification is deterministic: the same script always gives the same file.
+
 ## 0.3.0 (2026-12-21)
 
 ### Added

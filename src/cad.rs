@@ -1,0 +1,591 @@
+//! Engineering exports: an SVG drawing (front, top and side views with hidden lines
+//! removed, an isometric view and overall dimensions) and a STEP file (AP214, one solid
+//! per named part, flat faces merged, colours kept) for CAD programs.
+use crate::lang::Scene;
+use crate::math::*;
+use crate::mesh::Tri;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+fn to_srgb(c: f64) -> f64 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+fn weld(p: V3) -> (i64, i64, i64) {
+    ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64)
+}
+
+/// Every part of the scene: (name, triangles), named like the parts in the .glb.
+fn scene_parts(scene: &Scene) -> Vec<(String, Vec<&Tri>)> {
+    crate::glb::split_parts(scene).into_iter().map(|(n, _, t, _)| (n, t)).collect()
+}
+
+/// Welded vertices and triangles (as vertex ids) of one part.
+fn indexed(tris: &[&Tri]) -> (Vec<V3>, Vec<[usize; 3]>, Vec<Option<usize>>) {
+    let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
+    let mut pos = Vec::new();
+    let mut out = Vec::new();
+    let mut mats = Vec::new();
+    for t in tris {
+        let mut f = [0usize; 3];
+        for k in 0..3 {
+            let n = pos.len();
+            f[k] = *ids.entry(weld(t.v[k].p)).or_insert(n);
+            if f[k] == n {
+                pos.push(t.v[k].p);
+            }
+        }
+        if f[0] != f[1] && f[1] != f[2] && f[0] != f[2] {
+            out.push(f);
+            mats.push(t.mat);
+        }
+    }
+    (pos, out, mats)
+}
+
+// ------------------------------------------------------------------ SVG drawing
+
+struct View {
+    d: V3,
+    r: V3,
+    u: V3,
+}
+
+impl View {
+    fn new(d: V3, up: V3) -> View {
+        let d = d.norm();
+        let r = up.cross(d).norm();
+        let u = d.cross(r);
+        View { d, r, u }
+    }
+    fn uv(&self, p: V3) -> (f64, f64) {
+        (p.dot(self.r), p.dot(self.u))
+    }
+}
+
+/// Visible edges of the scene seen along `view`, as 2D segments in meters (u right, v up).
+fn visible_edges(parts: &[(String, Vec<&Tri>)], view: &View, res: usize) -> (Vec<[(f64, f64); 2]>, Vec<[(f64, f64); 2]>, (f64, f64, f64, f64)) {
+    // bounds in view space
+    let (mut u0, mut u1, mut v0, mut v1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for (_, ts) in parts {
+        for t in ts {
+            for v in &t.v {
+                let (u, w) = view.uv(v.p);
+                u0 = u0.min(u);
+                u1 = u1.max(u);
+                v0 = v0.min(w);
+                v1 = v1.max(w);
+            }
+        }
+    }
+    if u0 > u1 {
+        return (Vec::new(), Vec::new(), (0.0, 0.0, 0.0, 0.0));
+    }
+    let span = (u1 - u0).max(v1 - v0).max(1e-6);
+    let px = span / res as f64;
+    let (w, h) = (((u1 - u0) / px).ceil() as usize + 3, ((v1 - v0) / px).ceil() as usize + 3);
+    let mut zb = vec![f64::NEG_INFINITY; w * h];
+    let to_px = |u: f64, v: f64| ((u - u0) / px + 1.0, (v - v0) / px + 1.0);
+    // depth buffer (bigger = nearer the viewer)
+    for (_, ts) in parts {
+        for t in ts {
+            let p: Vec<(f64, f64, f64)> = t.v.iter().map(|v| {
+                let (u, w) = view.uv(v.p);
+                let (x, y) = to_px(u, w);
+                (x, y, v.p.dot(view.d))
+            }).collect();
+            let area = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[2].0 - p[0].0) * (p[1].1 - p[0].1);
+            if area.abs() < 1e-12 {
+                continue;
+            }
+            let xmin = p.iter().map(|q| q.0).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
+            let xmax = (p.iter().map(|q| q.0).fold(f64::MIN, f64::max).ceil() as usize).min(w - 1);
+            let ymin = p.iter().map(|q| q.1).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
+            let ymax = (p.iter().map(|q| q.1).fold(f64::MIN, f64::max).ceil() as usize).min(h - 1);
+            for y in ymin..=ymax {
+                for x in xmin..=xmax {
+                    let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
+                    let e = |a: (f64, f64, f64), b: (f64, f64, f64)| (b.0 - a.0) * (cy - a.1) - (b.1 - a.1) * (cx - a.0);
+                    let (w0, w1, w2) = (e(p[1], p[2]) / area, e(p[2], p[0]) / area, e(p[0], p[1]) / area);
+                    if w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9 {
+                        continue;
+                    }
+                    let z = w0 * p[0].2 + w1 * p[1].2 + w2 * p[2].2;
+                    let c = &mut zb[y * w + x];
+                    if z > *c {
+                        *c = z;
+                    }
+                }
+            }
+        }
+    }
+    let eps = 2.5 * px;
+    let mut strong = Vec::new();
+    let mut thin = Vec::new();
+    for (_, ts) in parts {
+        let (pos, faces, mats) = indexed(ts);
+        let fnrm: Vec<V3> = faces.iter().map(|f| (pos[f[1]] - pos[f[0]]).cross(pos[f[2]] - pos[f[0]]).norm()).collect();
+        let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (fi, f) in faces.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (f[k], f[(k + 1) % 3]);
+                edges.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(fi);
+            }
+        }
+        let mut keys: Vec<(usize, usize)> = edges.keys().copied().collect();
+        keys.sort_unstable();
+        for (a, b) in keys {
+            let fs = &edges[&(a, b)];
+            // 0 = not drawn, 1 = material border (thin), 2 = outline / crease (strong)
+            let kind = if fs.len() != 2 {
+                2
+            } else {
+                let (n0, n1) = (fnrm[fs[0]], fnrm[fs[1]]);
+                let (s0, s1) = (n0.dot(view.d), n1.dot(view.d));
+                if (s0 > 0.0) != (s1 > 0.0) || n0.dot(n1) < 0.82 {
+                    2
+                } else if mats[fs[0]] != mats[fs[1]] {
+                    1
+                } else {
+                    0
+                }
+            };
+            if kind == 0 {
+                continue;
+            }
+            let (pa, pb) = (pos[a], pos[b]);
+            let (ua, va) = view.uv(pa);
+            let (ub, vb) = view.uv(pb);
+            let len_px = (((ub - ua).powi(2) + (vb - va).powi(2)).sqrt() / px).max(1e-9);
+            let n = (len_px * 2.0).ceil().max(1.0) as usize;
+            let mut run: Option<f64> = None;
+            let mut push = |t0: f64, t1: f64| {
+                let s = [(ua + (ub - ua) * t0, va + (vb - va) * t0), (ua + (ub - ua) * t1, va + (vb - va) * t1)];
+                if kind == 2 { strong.push(s) } else { thin.push(s) }
+            };
+            for i in 0..=n {
+                let t = i as f64 / n as f64;
+                let p = pa.lerp(pb, t);
+                let (u, v) = view.uv(p);
+                let (x, y) = to_px(u, v);
+                let z = p.dot(view.d);
+                let (xi, yi) = (x as i64, y as i64);
+                let mut near = f64::INFINITY;
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let (xx, yy) = (xi + dx, yi + dy);
+                        if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h {
+                            near = near.min(zb[yy as usize * w + xx as usize]);
+                        }
+                    }
+                }
+                let vis = z >= near - eps;
+                match (vis, run) {
+                    (true, None) => run = Some(t),
+                    (false, Some(t0)) => {
+                        push(t0, t);
+                        run = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(t0) = run {
+                if t0 < 1.0 {
+                    push(t0, 1.0);
+                }
+            }
+        }
+    }
+    (strong, thin, (u0, u1, v0, v1))
+}
+
+/// A drawing sheet (A3 landscape, millimeters): top view above the front view, right
+/// side view to its right (third-angle projection), an isometric view, overall sizes
+/// and a title block.
+pub fn svg(scene: &Scene) -> String {
+    let parts = scene_parts(scene);
+    let views = [
+        ("FRONT", View::new(v3(0., 0., 1.), v3(0., 1., 0.))),
+        ("TOP", View::new(v3(0., 1., 0.), v3(0., 0., -1.))),
+        ("RIGHT", View::new(v3(1., 0., 0.), v3(0., 1., 0.))),
+        ("ISO", View::new(v3(1., 0.8, 1.2), v3(0., 1., 0.))),
+    ];
+    let edges: Vec<_> = views.iter().map(|(_, v)| visible_edges(&parts, v, 1400)).collect();
+    // model size
+    let (mut lo, mut hi) = (v3(f64::MAX, f64::MAX, f64::MAX), v3(f64::MIN, f64::MIN, f64::MIN));
+    for (_, ts) in &parts {
+        for t in ts {
+            for v in &t.v {
+                lo = lo.min(v.p);
+                hi = hi.max(v.p);
+            }
+        }
+    }
+    let size = if lo.x <= hi.x { hi - lo } else { V3::ZERO };
+    // sheet layout: cells for front (bottom left), top (top left), right (bottom right), iso (top right)
+    let (pw, ph) = (420.0, 297.0);
+    let (cw, ch) = (180.0, 115.0);
+    let need = |e: &(f64, f64, f64, f64)| ((e.1 - e.0) * 1000.0 / cw).max((e.3 - e.2) * 1000.0 / ch);
+    let raw = need(&edges[0].2).max(need(&edges[1].2)).max(need(&edges[2].2)).max(1e-6);
+    let scales = [0.1, 0.2, 0.5, 1.0, 2.0, 2.5, 5.0, 10.0, 15.0, 20.0, 25.0, 50.0, 75.0, 100.0, 200.0, 500.0, 1000.0];
+    let den = scales.iter().copied().find(|&s| s >= raw).unwrap_or(raw.ceil());
+    let k = 1000.0 / den; // mm on paper per meter
+    let scale_txt = if den >= 1.0 { format!("1:{}", den) } else { format!("{}:1", (1.0 / den).round()) };
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{pw}mm\" height=\"{ph}mm\" viewBox=\"0 0 {pw} {ph}\" font-family=\"Helvetica, Arial, sans-serif\">\n\
+         <rect x=\"0\" y=\"0\" width=\"{pw}\" height=\"{ph}\" fill=\"#fff\"/>\n\
+         <rect x=\"10\" y=\"10\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#000\" stroke-width=\"0.5\"/>\n",
+        pw - 20.0,
+        ph - 20.0
+    );
+    let cells = [(20.0, 160.0), (20.0, 25.0), (215.0, 160.0), (215.0, 42.0)];
+    for (vi, (label, _)) in views.iter().enumerate() {
+        let (strong, thin, b) = &edges[vi];
+        let (cx, cy) = cells[vi];
+        let kk = if vi == 3 { (cw / (b.1 - b.0).max(1e-6)).min((ch - 17.0) / (b.3 - b.2).max(1e-6)) * 0.9 } else { k };
+        let ch = if vi == 3 { ch - 17.0 } else { ch };
+        let (ox, oy) = (cx + (cw - (b.1 - b.0) * kk) / 2.0, cy + (ch - (b.3 - b.2) * kk) / 2.0);
+        let map = |p: (f64, f64)| (ox + (p.0 - b.0) * kk, oy + (b.3 - p.1) * kk);
+        for (list, width, colour) in [(thin, 0.18, "#555"), (strong, 0.35, "#000")] {
+            if list.is_empty() {
+                continue;
+            }
+            let _ = write!(s, "<path fill=\"none\" stroke=\"{colour}\" stroke-width=\"{width}\" stroke-linecap=\"round\" d=\"");
+            for seg in list.iter() {
+                let (a, c) = (map(seg[0]), map(seg[1]));
+                let _ = write!(s, "M{:.2} {:.2}L{:.2} {:.2}", a.0, a.1, c.0, c.1);
+            }
+            s.push_str("\"/>\n");
+        }
+        let _ = writeln!(s, "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"4\" fill=\"#000\">{label}{}</text>", cx, cy + ch + 9.0, "");
+        // overall sizes: width under the front view, height left of it, depth under the right view
+        let dim = |s: &mut String, x0: f64, y0: f64, x1: f64, y1: f64, val: f64, vertical: bool| {
+            let _ = write!(s, "<g stroke=\"#000\" stroke-width=\"0.2\" fill=\"#000\" font-size=\"3.2\"><line x1=\"{x0:.2}\" y1=\"{y0:.2}\" x2=\"{x1:.2}\" y2=\"{y1:.2}\"/>");
+            let a = 1.6;
+            if vertical {
+                let _ = write!(s, "<path stroke=\"none\" d=\"M{x0:.2} {y0:.2}l{} {a}h{}zM{x1:.2} {y1:.2}l{} -{a}h{}z\"/>", -a / 3.0, 2.0 * a / 3.0, -a / 3.0, 2.0 * a / 3.0);
+                let (tx, ty) = (x0 - 2.0, (y0 + y1) / 2.0);
+                let _ = write!(s, "<text stroke=\"none\" x=\"{tx:.2}\" y=\"{ty:.2}\" text-anchor=\"middle\" transform=\"rotate(-90 {tx:.2} {ty:.2})\">{:.0}</text></g>\n", val * 1000.0);
+            } else {
+                let _ = write!(s, "<path stroke=\"none\" d=\"M{x0:.2} {y0:.2}l{a} {}v{}zM{x1:.2} {y1:.2}l-{a} {}v{}z\"/>", -a / 3.0, 2.0 * a / 3.0, -a / 3.0, 2.0 * a / 3.0);
+                let _ = write!(s, "<text stroke=\"none\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\">{:.0}</text></g>\n", (x0 + x1) / 2.0, y0 - 1.5, val * 1000.0);
+            }
+        };
+        if vi == 0 || vi == 2 {
+            let (x0, x1) = (map((b.0, b.2)).0, map((b.1, b.2)).0);
+            let ybot = map((b.0, b.2)).1 + 6.0;
+            dim(&mut s, x0, ybot, x1, ybot, if vi == 0 { size.x } else { size.z }, false);
+        }
+        if vi == 0 {
+            let (ytop, ybot) = (map((b.0, b.3)).1, map((b.0, b.2)).1);
+            let x = map((b.0, b.2)).0 - 6.0;
+            dim(&mut s, x, ybot, x, ytop, size.y, true);
+        }
+    }
+    // title block
+    let _ = write!(
+        s,
+        "<g font-size=\"3.5\" fill=\"#000\"><rect x=\"290\" y=\"10\" width=\"120\" height=\"25\" fill=\"none\" stroke=\"#000\" stroke-width=\"0.35\"/>\
+         <line x1=\"290\" y1=\"20\" x2=\"410\" y2=\"20\" stroke=\"#000\" stroke-width=\"0.25\"/>\
+         <text x=\"293\" y=\"17\" font-size=\"5\">{}</text>\
+         <text x=\"293\" y=\"26\">Scale {scale_txt}   Units mm   Third-angle projection</text>\
+         <text x=\"293\" y=\"32\">{:.0} x {:.0} x {:.0} mm (W x H x D)   Meshora {}</text></g>\n</svg>\n",
+        xml(&scene.name),
+        size.x * 1000.0,
+        size.y * 1000.0,
+        size.z * 1000.0,
+        env!("CARGO_PKG_VERSION")
+    );
+    s
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+// ------------------------------------------------------------------ STEP (AP214)
+
+struct Step {
+    out: String,
+    n: usize,
+}
+
+impl Step {
+    fn add(&mut self, body: String) -> usize {
+        self.n += 1;
+        let _ = writeln!(self.out, "#{}={};", self.n, body);
+        self.n
+    }
+}
+
+fn f(x: f64) -> String {
+    let x = if x.abs() < 1e-12 { 0.0 } else { x };
+    let s = format!("{:.6}", x);
+    let s = s.trim_end_matches('0');
+    if s.ends_with('.') { s.to_string() } else { s.to_string() }
+}
+
+fn step_str(s: &str) -> String {
+    // STEP strings are ISO 8859-1 with '' for a quote; keep plain ASCII
+    s.chars().map(|c| if c.is_ascii() && c != '\\' { c } else { '_' }).collect::<String>().replace('\'', "''")
+}
+
+/// Flat faces of a part: coplanar neighbouring triangles merged into polygons
+/// (each a list of loops of vertex ids, outer loop first) and the face normal.
+fn planar_faces(pos: &[V3], faces: &[[usize; 3]]) -> Vec<(Vec<Vec<usize>>, V3)> {
+    let fnrm: Vec<V3> = faces.iter().map(|f| (pos[f[1]] - pos[f[0]]).cross(pos[f[2]] - pos[f[0]]).norm()).collect();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (fi, f) in faces.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (f[k], f[(k + 1) % 3]);
+            edge_faces.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(fi);
+        }
+    }
+    let mut done = vec![false; faces.len()];
+    let mut out = Vec::new();
+    for start in 0..faces.len() {
+        if done[start] {
+            continue;
+        }
+        let n = fnrm[start];
+        let d = n.dot(pos[faces[start][0]]);
+        let mut region = vec![start];
+        done[start] = true;
+        let mut i = 0;
+        while i < region.len() {
+            let f = faces[region[i]];
+            i += 1;
+            for k in 0..3 {
+                let (a, b) = (f[k], f[(k + 1) % 3]);
+                let key = if a < b { (a, b) } else { (b, a) };
+                let fs = &edge_faces[&key];
+                if fs.len() != 2 {
+                    continue;
+                }
+                for &g in fs {
+                    if !done[g] && fnrm[g].dot(n) > 0.999999 && faces[g].iter().all(|&v| (n.dot(pos[v]) - d).abs() < 1e-7) {
+                        done[g] = true;
+                        region.push(g);
+                    }
+                }
+            }
+        }
+        // boundary of the region: directed edges whose reverse is not inside it
+        let mut dir: HashMap<(usize, usize), usize> = HashMap::new();
+        for &fi in &region {
+            let f = faces[fi];
+            for k in 0..3 {
+                *dir.entry((f[k], f[(k + 1) % 3])).or_default() += 1;
+            }
+        }
+        let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut bkeys: Vec<(usize, usize)> = dir.keys().copied().filter(|&(a, b)| !dir.contains_key(&(b, a))).collect();
+        bkeys.sort_unstable();
+        for (a, b) in bkeys {
+            next.entry(a).or_default().push(b);
+        }
+        let simple = region.len() > 1 && next.values().all(|v| v.len() == 1);
+        let mut loops: Vec<Vec<usize>> = Vec::new();
+        if simple {
+            let mut starts: Vec<usize> = next.keys().copied().collect();
+            starts.sort_unstable();
+            let mut used: std::collections::HashSet<usize> = Default::default();
+            let mut ok = true;
+            for s0 in starts {
+                if used.contains(&s0) {
+                    continue;
+                }
+                let mut lp = vec![s0];
+                used.insert(s0);
+                let mut cur = next[&s0][0];
+                while cur != s0 {
+                    if !used.insert(cur) || lp.len() > 100_000 {
+                        ok = false;
+                        break;
+                    }
+                    lp.push(cur);
+                    cur = match next.get(&cur) {
+                        Some(v) => v[0],
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    };
+                }
+                if !ok {
+                    break;
+                }
+                loops.push(lp);
+            }
+            if ok && !loops.is_empty() {
+                // outer loop = biggest signed area around the normal
+                let area = |lp: &Vec<usize>| {
+                    let mut a = V3::ZERO;
+                    for i in 0..lp.len() {
+                        a = a + pos[lp[i]].cross(pos[lp[(i + 1) % lp.len()]]);
+                    }
+                    a.dot(n)
+                };
+                loops.sort_by(|x, y| area(y).partial_cmp(&area(x)).unwrap_or(std::cmp::Ordering::Equal));
+                out.push((loops, n));
+                continue;
+            }
+        }
+        for &fi in &region {
+            out.push((vec![faces[fi].to_vec()], fnrm[fi]));
+        }
+    }
+    out
+}
+
+/// STEP (ISO 10303-21, AP214) with one solid per named part, sizes in millimeters.
+/// Closed parts become solids (MANIFOLD_SOLID_BREP), open ones surface models.
+pub fn step(scene: &Scene, file_name: &str) -> String {
+    let parts = scene_parts(scene);
+    let mats = crate::glb::material_table(scene);
+    let mut w = Step { out: String::new(), n: 0 };
+    let name = step_str(&scene.name);
+    let app = w.add("APPLICATION_CONTEXT('core data for automotive mechanical design processes')".into());
+    w.add(format!("APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app})"));
+    let pc = w.add(format!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
+    let prod = w.add(format!("PRODUCT('{name}','{name}','made with Meshora',(#{pc}))"));
+    let pdc = w.add(format!("PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"));
+    let pdf = w.add(format!("PRODUCT_DEFINITION_FORMATION('','',#{prod})"));
+    let pd = w.add(format!("PRODUCT_DEFINITION('design','',#{pdf},#{pdc})"));
+    let pds = w.add(format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+    w.add(format!("PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{prod}))"));
+    let lu = w.add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))".into());
+    let au = w.add("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))".into());
+    let su = w.add("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())".into());
+    let unc = w.add(format!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-04),#{lu},'distance_accuracy_value','confusion accuracy')"));
+    let ctx = w.add(format!("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{lu},#{au},#{su}))REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"));
+    let o = w.add("CARTESIAN_POINT('',(0.,0.,0.))".into());
+    let dz = w.add("DIRECTION('',(0.,0.,1.))".into());
+    let dx = w.add("DIRECTION('',(1.,0.,0.))".into());
+    let origin = w.add(format!("AXIS2_PLACEMENT_3D('',#{o},#{dz},#{dx})"));
+    // the model is an assembly: one product per named part, so CAD programs list them by name
+    let root_rep = w.add(format!("SHAPE_REPRESENTATION('{name}',(#{origin}),#{ctx})"));
+    w.add(format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{root_rep})"));
+    let mut styled = Vec::new();
+    let mut colour_cache: HashMap<usize, usize> = HashMap::new();
+    let mm = |p: V3| v3(p.x * 1000.0, p.y * 1000.0, p.z * 1000.0);
+    for (pname, ts) in &parts {
+        let (pos, faces, fmats) = indexed(ts);
+        if faces.is_empty() {
+            continue;
+        }
+        // closed = every edge used exactly twice, once in each direction
+        let mut dir: HashMap<(usize, usize), i32> = HashMap::new();
+        for f in &faces {
+            for k in 0..3 {
+                *dir.entry((f[k], f[(k + 1) % 3])).or_default() += 1;
+            }
+        }
+        let closed = dir.iter().all(|(&(a, b), &c)| c == 1 && dir.get(&(b, a)) == Some(&1));
+        let mut vpt: HashMap<usize, usize> = HashMap::new();
+        let mut edge_ids: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut face_ids = Vec::new();
+        for (loops, n) in planar_faces(&pos, &faces) {
+            let mut bounds = Vec::new();
+            for (li, lp) in loops.iter().enumerate() {
+                let mut oes = Vec::new();
+                for i in 0..lp.len() {
+                    let (a, b) = (lp[i], lp[(i + 1) % lp.len()]);
+                    for v in [a, b] {
+                        if !vpt.contains_key(&v) {
+                            let p = mm(pos[v]);
+                            let cp = w.add(format!("CARTESIAN_POINT('',({},{},{}))", f(p.x), f(p.y), f(p.z)));
+                            let vp = w.add(format!("VERTEX_POINT('',#{cp})"));
+                            vpt.insert(v, vp);
+                        }
+                    }
+                    let key = if a < b { (a, b) } else { (b, a) };
+                    let e = match edge_ids.get(&key) {
+                        Some(&e) => e,
+                        None => {
+                            let (p0, p1) = (mm(pos[key.0]), mm(pos[key.1]));
+                            let dv = p1 - p0;
+                            let len = dv.len().max(1e-9);
+                            let dn = dv * (1.0 / len);
+                            let cp = w.add(format!("CARTESIAN_POINT('',({},{},{}))", f(p0.x), f(p0.y), f(p0.z)));
+                            let di = w.add(format!("DIRECTION('',({},{},{}))", f(dn.x), f(dn.y), f(dn.z)));
+                            let ve = w.add(format!("VECTOR('',#{di},{})", f(len)));
+                            let ln = w.add(format!("LINE('',#{cp},#{ve})"));
+                            let e = w.add(format!("EDGE_CURVE('',#{},#{},#{ln},.T.)", vpt[&key.0], vpt[&key.1]));
+                            edge_ids.insert(key, e);
+                            e
+                        }
+                    };
+                    oes.push(w.add(format!("ORIENTED_EDGE('',*,*,#{e},{})", if a < b { ".T." } else { ".F." })));
+                }
+                let el = w.add(format!("EDGE_LOOP('',({}))", oes.iter().map(|x| format!("#{x}")).collect::<Vec<_>>().join(",")));
+                bounds.push(w.add(format!("{}('',#{el},.T.)", if li == 0 { "FACE_OUTER_BOUND" } else { "FACE_BOUND" })));
+            }
+            let p0 = mm(pos[loops[0][0]]);
+            let refd = if n.x.abs() < 0.9 { v3(1., 0., 0.) } else { v3(0., 1., 0.) };
+            let refd = (refd - n * n.dot(refd)).norm();
+            let cp = w.add(format!("CARTESIAN_POINT('',({},{},{}))", f(p0.x), f(p0.y), f(p0.z)));
+            let dn = w.add(format!("DIRECTION('',({},{},{}))", f(n.x), f(n.y), f(n.z)));
+            let dr = w.add(format!("DIRECTION('',({},{},{}))", f(refd.x), f(refd.y), f(refd.z)));
+            let ax = w.add(format!("AXIS2_PLACEMENT_3D('',#{cp},#{dn},#{dr})"));
+            let pl = w.add(format!("PLANE('',#{ax})"));
+            face_ids.push(w.add(format!("ADVANCED_FACE('',({}),#{pl},.T.)", bounds.iter().map(|x| format!("#{x}")).collect::<Vec<_>>().join(","))));
+        }
+        let list = face_ids.iter().map(|x| format!("#{x}")).collect::<Vec<_>>().join(",");
+        let item = if closed {
+            let sh = w.add(format!("CLOSED_SHELL('',({list}))"));
+            w.add(format!("MANIFOLD_SOLID_BREP('{}',#{sh})", step_str(pname)))
+        } else {
+            let sh = w.add(format!("OPEN_SHELL('',({list}))"));
+            w.add(format!("SHELL_BASED_SURFACE_MODEL('{}',(#{sh}))", step_str(pname)))
+        };
+        let pn = step_str(pname);
+        let cprod = w.add(format!("PRODUCT('{pn}','{pn}','',(#{pc}))"));
+        w.add(format!("PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{cprod}))"));
+        let cpdf = w.add(format!("PRODUCT_DEFINITION_FORMATION('','',#{cprod})"));
+        let cpd = w.add(format!("PRODUCT_DEFINITION('design','',#{cpdf},#{pdc})"));
+        let cpds = w.add(format!("PRODUCT_DEFINITION_SHAPE('','',#{cpd})"));
+        let cax = w.add(format!("AXIS2_PLACEMENT_3D('',#{o},#{dz},#{dx})"));
+        let crep = w.add(format!("{}('{pn}',(#{cax},#{item}),#{ctx})", if closed { "ADVANCED_BREP_SHAPE_REPRESENTATION" } else { "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" }));
+        w.add(format!("SHAPE_DEFINITION_REPRESENTATION(#{cpds},#{crep})"));
+        let nauo = w.add(format!("NEXT_ASSEMBLY_USAGE_OCCURRENCE('{pn}','{pn}','',#{pd},#{cpd},$)"));
+        let npds = w.add(format!("PRODUCT_DEFINITION_SHAPE('','',#{nauo})"));
+        let idt = w.add(format!("ITEM_DEFINED_TRANSFORMATION('','',#{cax},#{origin})"));
+        let rr = w.add(format!("(REPRESENTATION_RELATIONSHIP('','',#{crep},#{root_rep})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt})SHAPE_REPRESENTATION_RELATIONSHIP())"));
+        w.add(format!("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rr},#{npds})"));
+        // colour of the part's main material
+        let mut count: HashMap<usize, usize> = HashMap::new();
+        for m in &fmats {
+            *count.entry(m.unwrap_or(mats.len() - 1)).or_default() += 1;
+        }
+        let main = count.into_iter().max_by_key(|&(i, c)| (c, usize::MAX - i)).map(|(i, _)| i).unwrap_or(mats.len() - 1);
+        let psa = match colour_cache.get(&main) {
+            Some(&p) => p,
+            None => {
+                let c = mats[main].color;
+                let col = w.add(format!("COLOUR_RGB('{}',{},{},{})", step_str(&mats[main].name), f(to_srgb(c[0])), f(to_srgb(c[1])), f(to_srgb(c[2]))));
+                let fsc = w.add(format!("FILL_AREA_STYLE_COLOUR('',#{col})"));
+                let fas = w.add(format!("FILL_AREA_STYLE('',(#{fsc}))"));
+                let ssfa = w.add(format!("SURFACE_STYLE_FILL_AREA(#{fas})"));
+                let sss = w.add(format!("SURFACE_SIDE_STYLE('',(#{ssfa}))"));
+                let ssu = w.add(format!("SURFACE_STYLE_USAGE(.BOTH.,#{sss})"));
+                let p = w.add(format!("PRESENTATION_STYLE_ASSIGNMENT((#{ssu}))"));
+                colour_cache.insert(main, p);
+                p
+            }
+        };
+        styled.push(w.add(format!("STYLED_ITEM('color',(#{psa}),#{item})")));
+    }
+    if !styled.is_empty() {
+        w.add(format!("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#{ctx})", styled.iter().map(|x| format!("#{x}")).collect::<Vec<_>>().join(",")));
+    }
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Meshora model'),'2;1');\nFILE_NAME('{}','',(''),(''),'Meshora {}','Meshora','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\nENDSEC;\nDATA;\n{}ENDSEC;\nEND-ISO-10303-21;\n",
+        step_str(file_name),
+        env!("CARGO_PKG_VERSION"),
+        w.out
+    )
+}

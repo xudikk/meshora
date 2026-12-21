@@ -1604,6 +1604,7 @@ impl Ctx {
                         let h: f64 = waves.iter().map(|(k, ph, amp)| amp * (k.dot(v.p) + ph).sin()).sum::<f64>() / norm;
                         v.p = v.p + v.n * (h * depth);
                     }
+                    t.fine = (depth.abs() * 0.12) as f32;
                 }
                 r.smooth(75.0);
                 out(r)

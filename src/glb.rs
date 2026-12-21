@@ -1005,7 +1005,7 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
                     if t.len() < 3 {
                         break;
                     }
-                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat, wrap: [0.0; 2], part: 0 };
+                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat, wrap: [0.0; 2], part: 0, fine: 0.0 };
                     if nor.is_none() {
                         let f = tri.face_normal();
                         for v in tri.v.iter_mut() {

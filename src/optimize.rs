@@ -579,7 +579,11 @@ pub fn compact(nodes: &mut [(String, Mesh)], factor: f64) -> usize {
             }
             let (lo, hi) = pm.bounds();
             let diag = (hi - lo).len();
-            let tol = factor * (0.0013 * diag).clamp(floor, 0.0016);
+            let mut tol = factor * (0.0013 * diag).clamp(floor, 0.0016);
+            // fine surface detail (wrinkles) sets its own, smaller limit
+            if let Some(fine) = pm.tris.iter().map(|t| t.fine).filter(|&f| f > 0.0).reduce(f32::min) {
+                tol = tol.min(fine as f64);
+            }
             let s = simplify_with(&pm, 0.0, tol, true);
             m.tris.extend(s.tris);
         }

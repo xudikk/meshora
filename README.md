@@ -58,19 +58,43 @@ and error messages that point to the line and suggest the fix (`unknown method '
   resolution, booleans that only touch faces near the cut, no stored tangents (viewers compute them;
   `set tangents = on` adds them), faces buried inside other parts removed. Output passes the
   Khronos glTF validator with 0 errors.
+- **Compact geometry:** each part is simplified on its own before export: flat areas keep a few
+  large triangles, curves keep what they need (at most about 0.8 mm of change on a 30 cm part).
+  The gaming chair drops from 33,630 to 10,319 triangles and looks the same.
+- **Separate, named parts:** every named shape, mirror side and array copy is its own mesh
+  (`arm_l`, `arm_r`, `caster_1` ...) under a group node, ready to pick and edit in Godot or
+  Blender. Exact copies are stored once and placed by their node, so five casters cost one.
+- **Drawings and CAD:** `--svg` writes an A3 drawing (front, top, side and iso views, hidden lines
+  removed, sizes in mm); `--step` writes a STEP assembly with one named solid per part for
+  FreeCAD, Fusion 360, SolidWorks or Onshape.
 - **Web profile:** `--web` writes about half the size for three.js (16-bit geometry, meshopt
   compression, see-through glass); `--lod 2` adds two low-detail files; `--merge` makes one mesh
   so many copies render with one draw call per material. Godot keeps the full profile.
 
 | Example | Full (Godot) | Web (three.js) | Web LOD 2 |
 |---|---|---|---|
-| Gaming chair, 1.30 m, leather photo texture | 975 KB | 408 KB | 182 KB |
-| Drinks fridge with cans and bottles | 913 KB | 407 KB | 190 KB |
-| Bookshelf with books | 974 KB | 544 KB | 157 KB |
-| Sofa, fabric photo texture | 664 KB | 414 KB | 72 KB |
-| PC case with fans and glass | 648 KB | 343 KB | 126 KB |
+| Gaming chair, 1.32 m, leather photo texture | 448 KB | 213 KB | 79 KB |
+| Drinks fridge with cans and bottles | 272 KB | 195 KB | 89 KB |
+| Bookshelf with books | 526 KB | 391 KB | 84 KB |
+| Sofa, fabric photo texture, wrinkles | 593 KB | 393 KB | 60 KB |
+| PC case with fans and glass | 433 KB | 290 KB | 116 KB |
 
-Before the web profile the same chair was 1.13 MB (0.1.0: 4.9 MB).
+In 0.3 the gaming chair was 1,178 KB (full) with 33,630 triangles; in 0.1.0 it was 4.9 MB.
+
+### Same chair: Meshora, Sculta and Blender
+
+The gaming chair of the token test below, measured in the files each tool wrote:
+
+| | Sculta | Blender (bpy) | Meshora 0.3 | Meshora 0.4 |
+|---|---|---|---|---|
+| Vertices | 3,180 | 5,533 | 9,119 | 1,967 |
+| Triangles stored | 2,508 | 7,128 | 15,667 | 2,733 |
+| Triangles drawn | 2,508 | 7,128 | 15,667 | 3,797 |
+| Separate parts | 16 | 42 | 9 | 18 |
+| Textures (PBR) | none | none | 9 maps | 9 maps |
+| File, full profile | 105 KB | 219 KB | 507 KB | 190 KB |
+| File, web profile | | | | 96 KB |
+| SVG drawing / STEP | yes / yes | no / no | no / no | yes / yes |
 
 An agent needs about 530 tokens (tool list plus one build) to make its first model, down from
 about 2 250 with the five tools of 0.1.0.
@@ -92,7 +116,8 @@ because output tokens cost about 5 times more):
 | Blender (bpy) | 0 | 2,069 | 181 | 2 | about 3,340 | about 11,600 |
 
 Each tool was tried once, so chance plays a part. Image views (one 640 px render each) are in the
-totals.
+totals. 0.4 adds one line to `llms.txt` (about 50 tokens) and builds the same 0.3 script into
+the smaller file above.
 
 ## Install
 

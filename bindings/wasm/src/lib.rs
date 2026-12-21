@@ -40,6 +40,15 @@ impl Output {
     }
 }
 
+/// Engineering file of a script: `kind` "svg" (drawing with front, top, side and iso views)
+/// or "step" (CAD assembly, one solid per part, millimeters). Empty string on an error.
+#[wasm_bindgen]
+pub fn cad(script: &str, kind: &str) -> String {
+    let svg = kind == "svg";
+    let r = meshora::build(script, meshora::BuildOpts { glb: false, svg, step: !svg, ..meshora::BuildOpts::default() });
+    (if svg { r.svg } else { r.step }).unwrap_or_default()
+}
+
 /// Add a photo texture set (JPEG bytes; normal map in OpenGL convention) so materials can
 /// use real scans in WebAssembly, where there is no texture folder to read. `size` is the
 /// metres one tile covers.
@@ -66,6 +75,8 @@ pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {
             lods: None,
             web: None,
             merge: None,
+            svg: false,
+            step: false,
         },
     );
     Output { ok: r.ok, report: r.report, json: r.json.to_string(), glb: r.glb.unwrap_or_default(), png: r.png.unwrap_or_default() }
