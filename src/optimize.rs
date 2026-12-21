@@ -434,27 +434,14 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
         vt[v].retain(|&t| alive[t]);
         let qu = q[u];
         qadd(&mut q[v], &qu);
+        // only edges that touch v changed cost; older heap entries for v are now stale
         ver[v] += 1;
         let mut nb: Vec<usize> = vt[v].iter().flat_map(|&t| tris[t]).filter(|&x| x != v).collect();
         nb.sort();
         nb.dedup();
-        for w in nb {
-            ver[w] += 1;
-        }
-        let nb2: Vec<usize> = vt[v].iter().flat_map(|&t| tris[t]).filter(|&x| x != v).collect();
-        for &w in &nb2 {
+        for &w in &nb {
             push(&mut heap, &q, &ver, v, w);
             push(&mut heap, &q, &ver, w, v);
-            // the neighbour's other edges changed version too
-            for &t2 in &vt[w] {
-                if alive[t2] {
-                    for &x in &tris[t2] {
-                        if x != w && x != v {
-                            push(&mut heap, &q, &ver, w, x);
-                        }
-                    }
-                }
-            }
         }
     }
     let mut out = Mesh::new();

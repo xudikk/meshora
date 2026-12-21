@@ -272,6 +272,23 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mut seen_mats: Vec<usize> = scene.nodes.iter().flat_map(|(_, m)| m.tris.iter().map(|t| t.mat.unwrap_or(default_idx))).collect();
     seen_mats.sort();
     seen_mats.dedup();
+    // generate every texture set at once, one thread per material
+    {
+        let todo: Vec<usize> = seen_mats.iter().copied().filter(|&mi| mats[mi].has_texture() && !cache.sets.contains_key(&mi)).collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        let made: Vec<(usize, TexSet)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = todo.iter().map(|&mi| {
+                let (m, size) = (&mats[mi], tex_for(mi));
+                sc.spawn(move || (mi, material::generate(m, size)))
+            }).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        #[cfg(target_arch = "wasm32")]
+        let made: Vec<(usize, TexSet)> = todo.iter().map(|&mi| (mi, material::generate(&mats[mi], tex_for(mi)))).collect();
+        for (mi, t) in made {
+            cache.sets.insert(mi, t);
+        }
+    }
     for &mi in &seen_mats {
         if mats[mi].has_texture() {
             if let Some((g, _)) = &cache.get(mi, &mats[mi], tex_for(mi)).grey {

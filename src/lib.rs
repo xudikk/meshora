@@ -23,6 +23,7 @@ pub mod par;
 pub mod photo;
 pub mod prim;
 pub mod render;
+pub mod sdf;
 pub mod sweep;
 pub mod text;
 

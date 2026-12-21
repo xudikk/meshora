@@ -150,3 +150,13 @@ fn buried_faces_are_removed() {
     let r = ok("a = box(1, 1, 1).move(0, 0.5, 0).mat(plastic())\nb = box(1.2, 0.1, 1.2).move(0, 1.05, 0).mat(glass())\nexport a, b");
     assert_eq!(r["hidden_removed"], 0);
 }
+
+/// llms.txt (short) and llms-full.txt (reference) must match what the program prints.
+#[test]
+fn llms_files_are_current() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let short = std::fs::read_to_string(format!("{root}/llms.txt")).unwrap();
+    assert!(short.starts_with(meshora::docs::cheatsheet()), "llms.txt is out of date: rebuild it from docs/cheatsheet.md");
+    let full = std::fs::read_to_string(format!("{root}/llms-full.txt")).unwrap();
+    assert_eq!(full.trim_end(), meshora::docs::reference().trim_end(), "llms-full.txt is out of date: run `meshora docs > llms-full.txt`");
+}

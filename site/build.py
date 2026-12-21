@@ -39,6 +39,7 @@ with open(os.path.join(dist, "models", "index.json"), "w") as fh:
 ref = subprocess.run([bin_, "docs"], capture_output=True, text=True).stdout
 open(os.path.join(dist, "reference.md"), "w").write(ref)
 shutil.copy(os.path.join(root, "llms.txt"), os.path.join(dist, "llms.txt"))
+shutil.copy(os.path.join(root, "llms-full.txt"), os.path.join(dist, "llms-full.txt"))
 shutil.copy(os.path.join(root, "site", "index.html"), os.path.join(dist, "index.html"))
 open(os.path.join(dist, ".nojekyll"), "w").close()
 print(f"site: {len(items)} models -> {dist}")

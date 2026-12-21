@@ -32,7 +32,28 @@ legs  = leg.mirror(x).mirror(z)
 export top, legs
 ```
 
+## Smooth, moulded shapes: blend()
+
+`blend(a, b, c, r: 2cm)` melts basic shapes into one smooth surface: where parts touch or come
+within `r` of each other they flow together with a soft fillet, the way upholstery, moulded
+plastic, cast metal and living things look. Each area keeps the material of the part it came from,
+with a clean border, so a red stripe or a pillow inside the blend is part of the same surface.
+
+- Works on basic shapes and anything moved, rotated, scaled or mirrored from them: box, sphere,
+  cylinder, cone, tube, torus, capsule, cushion, extrude, lathe, beam, rod, and earlier blends.
+  Parts made by bend, taper, wrinkle, sweep, loft, text or a boolean cut are added unchanged
+  (with a warning); bend or taper the blended result instead.
+- `cut: groove` (or `cut: [a, b]`) carves shapes out with soft edges (`cut_r:` sets their
+  rounding, default r / 2): seams, slots, finger grips.
+- `.blend(r)` melts the parts of one shape, e.g. `(seat + bolsters).blend(3cm)`.
+- `detail: 4mm` sets the grid size (default: fine enough for the thinnest part). Flat areas are
+  simplified afterwards, so the file stays small.
+
 ## Tips for good models
+
+- Avoid the "blocks stacked on blocks" look: soft and moulded objects are a `blend()` of a few
+  basic shapes, and big parts get a real outline with `extrude(spline([...]), depth, round: r)`
+  instead of a box. Keep hard parts (metal legs, wheels, frames) as separate shapes.
 
 - Build each part at the origin, then `.rotate(...)` and `.move(...)` it into place.
   Order matters: rotate first, then move.

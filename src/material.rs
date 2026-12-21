@@ -641,25 +641,24 @@ fn generate_raw(m: &Material, size: usize) -> TexSet {
 fn photo_texset(m: &Material, p: &crate::photo::Photo, n: usize) -> TexSet {
     let strength = if m.user_bump { m.bump } else { 1.0 };
     let tint = m.user_color;
-    let mut albedo = vec![[0u8; 3]; n * n];
-    let mut orm = vec![[0u8; 3]; n * n];
-    let mut normal = vec![[128u8, 128, 255]; n * n];
     let metal = (clamp(m.metal, 0.0, 1.0) * 255.0).round() as u8;
-    let mut fs = if tint { vec![0f64; n * n] } else { Vec::new() };
-    for y in 0..n {
-        for x in 0..n {
-            let i = y * n + x;
+    // one pass per pixel, rows spread over threads
+    let mut px: Vec<([u8; 3], [u8; 3], [u8; 3], f64)> = vec![([0; 3], [0; 3], [128, 128, 255], 0.0); n * n];
+    crate::par::chunks(&mut px, |first, ch| {
+        for (k, o) in ch.iter_mut().enumerate() {
+            let i = first + k;
+            let (x, y) = (i % n, i / n);
             let c = p.color.area(x, y, n);
             let lin = [srgb_to_lin(c[0]), srgb_to_lin(c[1]), srgb_to_lin(c[2])];
+            let mut f = 0.0;
             let out = if tint {
                 let l = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
-                let f = (l / p.mean_lum).min(3.0);
-                fs[i] = f;
+                f = (l / p.mean_lum).min(3.0);
                 [m.color[0] * f, m.color[1] * f, m.color[2] * f]
             } else {
                 lin
             };
-            albedo[i] = [
+            let alb = [
                 (lin_to_srgb(out[0]) * 255.0).round() as u8,
                 (lin_to_srgb(out[1]) * 255.0).round() as u8,
                 (lin_to_srgb(out[2]) * 255.0).round() as u8,
@@ -667,16 +666,20 @@ fn photo_texset(m: &Material, p: &crate::photo::Photo, n: usize) -> TexSet {
             let r = p.rough.as_ref().map(|r| r.area(x, y, n)[0]).unwrap_or(p.mean_rough);
             let r = clamp(r - p.mean_rough + m.rough, 0.03, 1.0);
             let ao = p.ao.as_ref().map(|a| a.area(x, y, n)[0]).unwrap_or(1.0);
-            orm[i] = [(ao * 255.0).round() as u8, (r * 255.0).round() as u8, metal];
             let nn = p.normal.area(x, y, n);
             let v = crate::math::v3((nn[0] * 2.0 - 1.0) * strength, (nn[1] * 2.0 - 1.0) * strength, (nn[2] * 2.0 - 1.0).max(0.05)).norm();
-            normal[i] = [
-                ((v.x * 0.5 + 0.5) * 255.0).round() as u8,
-                ((v.y * 0.5 + 0.5) * 255.0).round() as u8,
-                ((v.z * 0.5 + 0.5) * 255.0).round() as u8,
-            ];
+            *o = (
+                alb,
+                [(ao * 255.0).round() as u8, (r * 255.0).round() as u8, metal],
+                [((v.x * 0.5 + 0.5) * 255.0).round() as u8, ((v.y * 0.5 + 0.5) * 255.0).round() as u8, ((v.z * 0.5 + 0.5) * 255.0).round() as u8],
+                f,
+            );
         }
-    }
+    });
+    let albedo: Vec<[u8; 3]> = px.iter().map(|p| p.0).collect();
+    let orm: Vec<[u8; 3]> = px.iter().map(|p| p.1).collect();
+    let normal: Vec<[u8; 3]> = px.iter().map(|p| p.2).collect();
+    let fs: Vec<f64> = if tint { px.iter().map(|p| p.3).collect() } else { Vec::new() };
     // grey + factor form, exact when no pixel of the tinted image clips
     let grey = if tint {
         // the brightest half percent may clip, as it does in the tinted image

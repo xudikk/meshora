@@ -61,6 +61,8 @@ impl Tri {
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     pub tris: Vec<Tri>,
+    /// what the mesh is made of as basic shapes (for blend); empty when unknown
+    pub pieces: Vec<crate::sdf::Piece>,
 }
 
 /// Axis index from a name.
@@ -92,7 +94,7 @@ pub fn box_uv(p: V3, n: V3, grain: usize) -> [f64; 2] {
 
 impl Mesh {
     pub fn new() -> Mesh {
-        Mesh { tris: Vec::new() }
+        Mesh { tris: Vec::new(), pieces: Vec::new() }
     }
     pub fn push(&mut self, a: Vertex, b: Vertex, c: Vertex) {
         let t = Tri { v: [a, b, c], mat: None, wrap: [0.0; 2] };
@@ -105,8 +107,14 @@ impl Mesh {
         self.push(a, b, c);
         self.push(a, c, d);
     }
+    /// A mesh that also remembers it is this basic shape.
+    pub fn with_shape(mut self, s: crate::sdf::Shape) -> Mesh {
+        self.pieces = vec![crate::sdf::Piece::new(s)];
+        self
+    }
     pub fn merge(&mut self, o: &Mesh) {
         self.tris.extend(o.tris.iter().cloned());
+        self.pieces.extend(o.pieces.iter().cloned());
     }
     pub fn transformed(&self, m: &M4) -> Mesh {
         let flip = m.det3() < 0.0;
@@ -125,7 +133,7 @@ impl Mesh {
                 Tri { v, mat: t.mat, wrap: t.wrap }
             })
             .collect();
-        Mesh { tris }
+        Mesh { tris, pieces: self.pieces.iter().map(|p| p.transformed(m)).collect() }
     }
     pub fn bounds(&self) -> (V3, V3) {
         let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
@@ -143,6 +151,11 @@ impl Mesh {
         }
     }
     pub fn set_material(&mut self, m: usize, only_unset: bool) {
+        for p in self.pieces.iter_mut() {
+            if !only_unset || p.mat.is_none() {
+                p.mat = Some(m);
+            }
+        }
         for t in self.tris.iter_mut() {
             if !only_unset || t.mat.is_none() {
                 t.mat = Some(m);

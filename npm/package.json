@@ -5,7 +5,7 @@
   "main": "index.js",
   "types": "index.d.ts",
   "bin": { "meshora": "cli.js" },
-  "files": ["index.js", "index.d.ts", "cli.js", "pkg/", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+  "files": ["index.js", "index.d.ts", "cli.js", "pkg/", "README.md", "llms.txt", "llms-full.txt", "LICENSE-MIT", "LICENSE-APACHE"],
   "keywords": ["3d", "gltf", "glb", "procedural", "modeling", "godot", "threejs", "mcp", "ai", "wasm"],
   "author": "Xudoyberdi Egamberdiyev <xudikk.1@gmail.com>",
   "license": "MIT OR Apache-2.0",

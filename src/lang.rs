@@ -12,6 +12,7 @@ use crate::material::{self, Material, Param};
 use crate::math::*;
 use crate::mesh::*;
 use crate::prim;
+use crate::sdf::Shape;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -544,6 +545,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("arc(r, from: 0, to: 90, seg: 12)", "2D points on a circular arc (degrees)"),
     ("text(\"Hello\", size: 0.1, depth: 0.01, align: center, spacing: 0, line: 1)", "letters and signs ($ € № ©, Latin with o' g', Cyrillic) centred on the origin facing +Z; size = capital height in m; depth 0 = flat decal; \\n for a new line"),
     ("stitches(path, every: 7mm, length: 4mm, thick: 1.2mm, closed: 0)", "a row of short thread stitches along a path (2D paths lie in the XY plane): seams on seats, leather, bags"),
+    ("blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)", "melt basic shapes into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly"),
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
     ("sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)", "math helpers; pi is defined"),
@@ -564,6 +566,7 @@ pub const METHODS: &[(&str, &str)] = &[
     (".wrinkle(depth: 3mm, size: 8cm, seed: 1)", "soft, uneven surface: dents and folds for cushions, mattresses, bags, cloth (works on dense shapes like cushion)"),
     (".smooth(angle: 30) / .flat()", "recompute normals: smooth below angle, hard above"),
     (".cut(b) .join(b) .keep(b)", "boolean difference / union / intersection"),
+    (".blend(r: 2cm)", "melt the parts of this shape into one smooth surface (see blend)"),
     (".subdivide(levels: 1)", "smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes"),
     (".ground()", "move so the lowest point sits on y = 0"),
     (".center()", "move so the bounding box is centered on the origin"),
@@ -601,12 +604,12 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 const FN_NAMES: &[&str] = &[
     "box", "sphere", "cylinder", "cone", "tube", "torus", "capsule", "plane", "wedge", "prism", "extrude", "lathe", "rect", "circle", "ngon",
-    "union", "group", "sweep", "loft", "spline", "bezier", "arc", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
+    "union", "group", "blend", "sweep", "loft", "spline", "bezier", "arc", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
     "chrome", "concrete", "marble", "rubber", "glass", "neon", "emissive", "brick", "tiles",
 ];
 const METHOD_NAMES: &[&str] = &[
     "move", "at", "rotate", "scale", "mirror", "flip", "array", "radial", "mat", "paint", "grain", "smooth", "flat", "cut", "join", "keep",
-    "ground", "center", "subdivide",
+    "ground", "center", "subdivide", "blend",
 ];
 
 /// Evaluated call arguments with positional + named lookup.
@@ -838,13 +841,14 @@ impl Ctx {
                 let r = a.num_or(3, "round", 0.0)?;
                 let auto_seg = if r < 0.006 { 2.0 } else if r < 0.025 { 3.0 } else { 4.0 };
                 let seg = a.num_or(4, "seg", auto_seg)?.round().clamp(1.0, 32.0) as usize;
-                mesh(if r > 0.0 { prim::rounded_box(w, h, d, r, seg) } else { prim::cuboid(w, h, d) })
+                let sh = Shape::Box { h: v3(w / 2.0, h / 2.0, d / 2.0), r };
+                mesh(if r > 0.0 { prim::rounded_box(w, h, d, r, seg) } else { prim::cuboid(w, h, d) }.with_shape(sh))
             }
             "sphere" => {
                 a.check_named(&["r", "seg"])?;
                 let r = a.positive(0, "r")?;
                 let s = segs(a.num_or(1, "seg", auto(r) + 8.0)?);
-                mesh(prim::wrap_uv(prim::sphere(r, s), prim::Wrap::Sphere, r))
+                mesh(prim::wrap_uv(prim::sphere(r, s), prim::Wrap::Sphere, r).with_shape(Shape::Sphere { r }))
             }
             "cylinder" => {
                 a.check_named(&["r", "h", "top", "seg", "caps", "round"])?;
@@ -858,16 +862,17 @@ impl Ctx {
                     if (top - r).abs() > 1e-9 {
                         return err(at, "cylinder: round works only when top equals r");
                     }
-                    return mesh(prim::rounded_cylinder(r, h, round, s));
+                    return mesh(prim::rounded_cylinder(r, h, round, s).with_shape(Shape::Cyl { r1: r, r2: r, hh: h / 2.0, round }));
                 }
-                mesh(prim::wrap_uv(prim::cylinder(r, top, h, s, caps), prim::Wrap::Cylinder, r.max(top)))
+                let m = prim::wrap_uv(prim::cylinder(r, top, h, s, caps), prim::Wrap::Cylinder, r.max(top));
+                mesh(if caps { m.with_shape(Shape::Cyl { r1: r, r2: top, hh: h / 2.0, round: 0.0 }) } else { m })
             }
             "cone" => {
                 a.check_named(&["r", "h", "seg"])?;
                 let r = a.positive(0, "r")?;
                 let h = a.positive(1, "h")?;
                 let s = segs(a.num_or(2, "seg", auto(r))?);
-                mesh(prim::wrap_uv(prim::cylinder(r, 0.0, h, s, true), prim::Wrap::Cylinder, r))
+                mesh(prim::wrap_uv(prim::cylinder(r, 0.0, h, s, true), prim::Wrap::Cylinder, r).with_shape(Shape::Cyl { r1: r, r2: 0.0, hh: h / 2.0, round: 0.0 }))
             }
             "tube" | "pipe" => {
                 a.check_named(&["r", "h", "thick", "seg"])?;
@@ -875,7 +880,7 @@ impl Ctx {
                 let h = a.positive(1, "h")?;
                 let t = a.positive(2, "thick")?;
                 let s = segs(a.num_or(3, "seg", auto(r))?);
-                mesh(prim::wrap_uv(prim::tube(r, h, t, s), prim::Wrap::Cylinder, r))
+                mesh(prim::wrap_uv(prim::tube(r, h, t, s), prim::Wrap::Cylinder, r).with_shape(Shape::Tube { r, hh: h / 2.0, t }))
             }
             "torus" | "ring" => {
                 a.check_named(&["r", "thick", "seg", "seg2"])?;
@@ -883,14 +888,14 @@ impl Ctx {
                 let t = a.positive(1, "thick")?;
                 let s = segs(a.num_or(2, "seg", auto(r) + 8.0)?);
                 let s2 = segs(a.num_or(3, "seg2", auto(t))?);
-                mesh(prim::torus(r, t, s, s2))
+                mesh(prim::torus(r, t, s, s2).with_shape(Shape::Torus { big: r, small: t }))
             }
             "capsule" => {
                 a.check_named(&["r", "h", "seg"])?;
                 let r = a.positive(0, "r")?;
                 let h = a.positive(1, "h")?;
                 let s = segs(a.num_or(2, "seg", auto(r))?);
-                mesh(prim::wrap_uv(prim::capsule(r, h, s), prim::Wrap::Cylinder, r))
+                mesh(prim::wrap_uv(prim::capsule(r, h, s), prim::Wrap::Cylinder, r).with_shape(Shape::Capsule { r, half: (h / 2.0 - r).max(0.0) }))
             }
             "plane" => {
                 a.check_named(&["w", "d"])?;
@@ -915,7 +920,8 @@ impl Ctx {
                 let r = a.num_or(2, "round", 0.0)?;
                 let seg = a.num_or(3, "seg", 4.0)?.round().clamp(1.0, 32.0) as usize;
                 let sm = a.num_or(4, "smooth", 30.0)?;
-                prim::extrude_round(&p, d, r, seg, sm).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+                let sh = Shape::Extrude { poly: crate::prim::dedup_points(&p), hd: d / 2.0, round: r.min(d / 2.0) };
+                prim::extrude_round(&p, d, r, seg, sm).map(|m| Value::Mesh(Rc::new(m.with_shape(sh)))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
             }
             "lathe" | "revolve" => {
                 a.check_named(&["points", "seg", "angle", "smooth"])?;
@@ -928,7 +934,12 @@ impl Ctx {
                 let s = segs(a.num_or(1, "seg", auto(rmax))?);
                 let ang = a.num_or(2, "angle", 360.0)?;
                 let sm = a.num_or(3, "smooth", 40.0)?;
-                prim::lathe(&p, s, ang, sm).map(|m| Value::Mesh(Rc::new(if ang >= 359.999 { prim::wrap_uv(m, prim::Wrap::Cylinder, rmax) } else { m }))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
+                let mut prof = p.clone();
+                if let (Some(f), Some(l)) = (p.first().copied(), p.last().copied()) {
+                    prof.push([0.0, l[1]]);
+                    prof.insert(0, [0.0, f[1]]);
+                }
+                prim::lathe(&p, s, ang, sm).map(|m| Value::Mesh(Rc::new(if ang >= 359.999 { prim::wrap_uv(m, prim::Wrap::Cylinder, rmax).with_shape(Shape::Lathe { poly: prof }) } else { m }))).map_err(|e| Error { line: at.0, col: at.1, msg: e })
             }
             "rect" => {
                 a.check_named(&["w", "h", "round", "seg"])?;
@@ -979,11 +990,11 @@ impl Ctx {
                 let base = if is_rod {
                     let r = a.num_or(2, "r", 0.015)?;
                     let s = segs(a.num_or(3, "seg", auto(r))?);
-                    prim::wrap_uv(prim::cylinder(r, r, len, s, true), prim::Wrap::Cylinder, r)
+                    prim::wrap_uv(prim::cylinder(r, r, len, s, true), prim::Wrap::Cylinder, r).with_shape(Shape::Cyl { r1: r, r2: r, hh: len / 2.0, round: 0.0 })
                 } else {
                     let w = a.num_or(2, "size", 0.03)?;
                     let r = a.num_or(3, "round", 0.0)?.min(w * 0.49);
-                    if r > 0.0 { prim::rounded_box(w, len, w, r, 3) } else { prim::cuboid(w, len, w) }
+                    if r > 0.0 { prim::rounded_box(w, len, w, r, 3) } else { prim::cuboid(w, len, w) }.with_shape(Shape::Box { h: v3(w / 2.0, len / 2.0, w / 2.0), r })
                 };
                 let dir = d * (1.0 / len);
                 let up = V3 { x: 0.0, y: 1.0, z: 0.0 };
@@ -1097,7 +1108,32 @@ impl Ctx {
                 let (w, h, d) = (a.positive(0, "w")?, a.positive(1, "h")?, a.positive(2, "d")?);
                 let soft = a.num_or(3, "soft", 0.35)?;
                 let seg = a.num_or(4, "seg", 24.0)?.round().clamp(8.0, 96.0) as usize;
-                mesh(prim::cushion(w, h, d, soft, seg))
+                mesh(prim::cushion(w, h, d, soft, seg).with_shape(Shape::Super { a: v3(w / 2.0, h / 2.0, d / 2.0), e: soft.clamp(0.05, 1.0) }))
+            }
+            "blend" | "melt" => {
+                a.check_named(&["r", "cut", "cut_r", "detail"])?;
+                let r = match a.named.iter().find(|(n, _)| n == "r") { Some((_, Value::Num(x))) => *x, _ => 0.02 };
+                let rc = match a.named.iter().find(|(n, _)| n == "cut_r") { Some((_, Value::Num(x))) => *x, _ => r * 0.5 };
+                let cell = match a.named.iter().find(|(n, _)| n == "detail") { Some((_, Value::Num(x))) => Some(*x), _ => None };
+                let mut cuts = Vec::new();
+                if let Some(c) = a.named.iter().find(|(n, _)| n == "cut").map(|x| x.1.clone()) {
+                    match c {
+                        Value::List(l) => {
+                            for v in l {
+                                cuts.push(self.want_mesh(v, at, "blend cut")?);
+                            }
+                        }
+                        v => cuts.push(self.want_mesh(v, at, "blend cut")?),
+                    }
+                }
+                let mut parts = Vec::new();
+                for v in a.pos.clone() {
+                    parts.push(self.want_mesh(v, at, "blend")?);
+                }
+                if parts.is_empty() {
+                    return err(at, "blend: give the shapes to melt together, e.g. blend(seat, back, r: 3cm)");
+                }
+                mesh(self.blend(parts, cuts, r, rc, cell, at)?)
             }
             "sweep" => {
                 a.check_named(&["profile", "path", "closed", "twist", "scale", "smooth", "caps"])?;
@@ -1249,6 +1285,53 @@ impl Ctx {
         }
     }
 
+    /// Melt basic shapes into one smooth surface (soft fillets of radius r where they meet).
+    fn blend(&mut self, parts: Vec<Rc<Mesh>>, cuts: Vec<Rc<Mesh>>, r: f64, rc: f64, cell: Option<f64>, at: (usize, usize)) -> Result<Mesh, Error> {
+        use crate::sdf::{Field, Piece};
+        let mut add: Vec<Piece> = Vec::new();
+        let mut rest = Mesh::new();
+        for m in &parts {
+            if m.pieces.is_empty() {
+                rest.merge(m);
+            } else {
+                add.extend(m.pieces.iter().cloned());
+            }
+        }
+        if !rest.tris.is_empty() {
+            self.warnings.push(format!("line {}: blend: a part made by bend, taper, wrinkle, sweep, loft, text or a cut is added as it is, not melted", at.0));
+        }
+        let mut cut: Vec<Piece> = Vec::new();
+        for m in &cuts {
+            if m.pieces.is_empty() {
+                return err(at, "blend cut: use basic shapes (box, sphere, cylinder, capsule, cushion, extrude, lathe ...)");
+            }
+            cut.extend(m.pieces.iter().cloned());
+        }
+        if add.is_empty() {
+            return err(at, "blend: needs basic shapes (box, sphere, cylinder, capsule, torus, cushion, extrude, lathe, beam, rod)");
+        }
+        let f = Field::new(add, cut, r.max(0.0), rc.max(0.0));
+        let (lo, hi) = f.bounds();
+        let ext = (hi - lo).x.max((hi - lo).y).max((hi - lo).z).max(1e-3);
+        let thin = f.add.iter().map(|p| p.thinnest()).fold(f64::INFINITY, f64::min);
+        let detail = (self.texsize as f64 / 512.0).sqrt();
+        let h = match cell {
+            Some(c) if c > 0.0 => c.max(ext / 600.0),
+            _ => (ext / (110.0 * detail)).min(thin / 2.5).max(ext / (320.0 * detail)).max(0.0005),
+        };
+        let mut m = crate::sdf::mesh(&f, h, 1);
+        crate::sdf::paint(&f, &mut m);
+        if m.tris.len() > 2000 {
+            m = crate::optimize::simplify(&m, 0.08, h * 0.18);
+        }
+        crate::sdf::finish(&f, &mut m, h, 1);
+        let mut out = Mesh::new();
+        out.tris = m.tris;
+        out.pieces = vec![Piece::new(Shape::Blend(std::sync::Arc::new(f)))];
+        out.merge(&rest);
+        Ok(out)
+    }
+
     fn method(&mut self, obj: Value, name: &str, mut a: Args) -> Result<Value, Error> {
         let at = a.at;
         if let Value::Mat(_) = obj {
@@ -1312,6 +1395,7 @@ impl Ctx {
                 let mid = 0.5 * (s0 + s1);
                 let pieces = (ang.abs() / 3.0).ceil().clamp(4.0, 64.0) as usize;
                 let mut o = m.slice(al, pieces);
+                o.pieces.clear();
                 for t in o.tris.iter_mut() {
                     for v in t.v.iter_mut() {
                         let (s, d) = (v.p.get(al) - mid, v.p.get(tw));
@@ -1338,6 +1422,7 @@ impl Ctx {
                 let len = (hi.get(al) - lo.get(al)).max(1e-9);
                 let c = (lo + hi) * 0.5;
                 let mut o = (*m).clone();
+                o.pieces.clear();
                 for t in o.tris.iter_mut() {
                     for v in t.v.iter_mut() {
                         let f = 1.0 + (sc - 1.0) * (v.p.get(al) - lo.get(al)) / len;
@@ -1427,6 +1512,7 @@ impl Ctx {
                     .collect();
                 let norm: f64 = waves.iter().map(|w| w.2).sum();
                 let mut r = (*m).clone();
+                r.pieces.clear();
                 for t in r.tris.iter_mut() {
                     for v in t.v.iter_mut() {
                         let h: f64 = waves.iter().map(|(k, ph, amp)| amp * (k.dot(v.p) + ph).sin()).sum::<f64>() / norm;
@@ -1458,6 +1544,12 @@ impl Ctx {
                     };
                 }
                 out(acc)
+            }
+            "blend" | "melt" => {
+                a.check_named(&["r", "detail"])?;
+                let r = a.num_or(0, "r", 0.02)?;
+                let cell = match a.get(1, "detail") { Some(Value::Num(x)) => Some(x), _ => None };
+                out(self.blend(vec![m], Vec::new(), r, r * 0.5, cell, at)?)
             }
             "subdivide" | "subd" => {
                 let n = a.num_or(0, "levels", 1.0)?.round().clamp(1.0, 4.0) as usize;

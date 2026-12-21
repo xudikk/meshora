@@ -1,0 +1,248 @@
+# Meshora language reference
+
+Meshora turns a short text script into a textured 3D model (`.glb`, glTF 2.0) that opens
+directly in Godot, three.js, Blender and game engines. It is designed to be written by AI agents:
+one statement per line, plain function calls, clear errors with line numbers.
+
+## Basics
+
+- Units are **meters** (`5cm`, `12mm` and `deg` suffixes also work). **Y is up**, the model's
+  **front faces +Z**, X is to the right. Shapes are created **centered on the origin**.
+- `name = expression` stores a value. `export a, b, c` chooses the parts written to the file
+  (each becomes a separate node in Godot). `export seat: a + b` names an exported expression.
+- Methods chain and always return a new shape: `box(1, 0.1, 0.5).move(0, 0.7, 0).mat(oak)`.
+  A line that starts with `.` continues the previous line.
+- `a + b` combines shapes (fast, no cutting). `a - b` cuts b out of a (boolean difference),
+  `a & b` keeps the overlap (intersection), `union(a, b)` is a true boolean union.
+- Numbers support `+ - * /` and parentheses: `h = 0.72` then `.move(0, h / 2, 0)`.
+- Lists: `[1, 2]`, points: `[[0, 0], [1, 0], [0, 1]]`. Colors: `#c4161c` or names
+  (`white`, `black`, `oak`, `walnut`, ...). Comments start with `//`.
+- `set name = "chair"` names the model. `set quality = low | medium | high | lossless` picks texture size and
+  compression (default medium: 512 px JPEG); `set texsize = 1024` overrides the size.
+- Circle resolution (`seg`) and edge rounding segments are chosen automatically from the size; pass `seg:` to override.
+
+## Minimal example
+
+```
+oak   = wood(color: #b98a58)
+steel = metal(color: #2a2a2c, rough: 0.4)
+top   = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
+leg   = box(0.04, 0.72, 0.04, round: 3mm).move(0.55, 0.36, 0.3).mat(steel)
+legs  = leg.mirror(x).mirror(z)
+export top, legs
+```
+
+## Smooth, moulded shapes: blend()
+
+`blend(a, b, c, r: 2cm)` melts basic shapes into one smooth surface: where parts touch or come
+within `r` of each other they flow together with a soft fillet, the way upholstery, moulded
+plastic, cast metal and living things look. Each area keeps the material of the part it came from,
+with a clean border, so a red stripe or a pillow inside the blend is part of the same surface.
+
+- Works on basic shapes and anything moved, rotated, scaled or mirrored from them: box, sphere,
+  cylinder, cone, tube, torus, capsule, cushion, extrude, lathe, beam, rod, and earlier blends.
+  Parts made by bend, taper, wrinkle, sweep, loft, text or a boolean cut are added unchanged
+  (with a warning); bend or taper the blended result instead.
+- `cut: groove` (or `cut: [a, b]`) carves shapes out with soft edges (`cut_r:` sets their
+  rounding, default r / 2): seams, slots, finger grips.
+- `.blend(r)` melts the parts of one shape, e.g. `(seat + bolsters).blend(3cm)`.
+- `detail: 4mm` sets the grid size (default: fine enough for the thinnest part). Flat areas are
+  simplified afterwards, so the file stays small.
+
+## Tips for good models
+
+- Avoid the "blocks stacked on blocks" look: soft and moulded objects are a `blend()` of a few
+  basic shapes, and big parts get a real outline with `extrude(spline([...]), depth, round: r)`
+  instead of a box. Keep hard parts (metal legs, wheels, frames) as separate shapes.
+
+- Build each part at the origin, then `.rotate(...)` and `.move(...)` it into place.
+  Order matters: rotate first, then move.
+- Use `round:` on boxes and `extrude(..., round: r)` for soft furniture, cushions and plastic parts.
+  Real objects almost never have perfectly sharp edges.
+- Use `.mirror(x)` for symmetric parts, `.array(...)` for rows, `.radial(...)` for chair bases and spokes.
+- Cut holes with `-`: `top - cylinder(0.03, 0.1).move(0.6, 0.74, -0.26)`. A cutter without a
+  material takes the material of the shape being cut.
+- Give every part a material with `.mat(...)`; textured presets are tileable and use real-world
+  scale (`size` = meters per texture repeat). Use `.grain(y)` on vertical wooden parts.
+- Iterate: preview, look, fix. Check proportions against real dimensions (a seat is ~0.45 m high,
+  a desk ~0.75 m, a door ~2.0 m).
+
+## Shapes and helpers
+
+- `box(w, h, d, round: 0, seg: auto)`: box centered at origin; round = edge radius
+- `sphere(r, seg: auto)`: UV sphere
+- `cylinder(r, h, top: r, seg: auto, caps: 1, round: 0)`: cylinder along Y; top = top radius (frustum); round = soft top/bottom edges
+- `cone(r, h, seg: auto)`: cone along Y, tip up
+- `tube(r, h, thick, seg: auto)`: hollow pipe along Y
+- `torus(r, thick, seg: auto, seg2: auto)`: ring in the XZ plane; thick = tube radius
+- `capsule(r, h, seg: auto)`: pill along Y, h = total height
+- `plane(w, d)`: flat quad facing up
+- `cushion(w, h, d, soft: 0.35, seg: 24)`: padded pillow filling a w x h x d box: seat pads, head and lumbar pillows, mattresses (soft 0.1 boxy .. 1 round)
+- `wedge(w, h, d)`: ramp: right-triangle prism, slope faces +Z
+- `prism(sides, r, h)`: flat-sided column along Y (hexagon etc.)
+- `extrude(points, depth, round: 0, seg: 4, smooth: 30)`: 2D profile [[x,y],...] in the XY plane pushed along Z, centered; round = soft edge radius (cushions, backrests)
+- `lathe(points, seg: auto, angle: 360, smooth: 40)`: revolve [[radius,y],...] around Y (vases, legs, knobs)
+- `rect(w, h, round: 0, seg: 4)`: 2D profile points of a (rounded) rectangle
+- `circle(r, seg: auto)`: 2D profile points of a circle
+- `ngon(sides, r)`: 2D profile points of a regular polygon
+- `beam(from, to, size: 0.03, round: 0)`: square bar between two 3D points: frames, X-legs, braces, rails
+- `rod(from, to, r: 0.015)`: round bar between two 3D points: poles, pipes, struts
+- `sweep(profile, path, closed: 0, twist: 0, scale: 1, smooth: 40)`: push a 2D profile along a 3D path: pipes, rails, frames, handles, cables
+- `loft([section, ...], [height, ...], smooth: 1)`: skin between 2D sections stacked along Y, curved through them: bottles, vases, organic shapes
+- `spline(points, seg: 8, closed: 0)`: smooth curve through points (2D or 3D) for paths and profiles
+- `bezier(p0, p1, p2, p3, seg: 16)`: cubic curve from p0 to p3 with two control points
+- `arc(r, from: 0, to: 90, seg: 12)`: 2D points on a circular arc (degrees)
+- `text("Hello", size: 0.1, depth: 0.01, align: center, spacing: 0, line: 1)`: letters and signs ($ € № ©, Latin with o' g', Cyrillic) centred on the origin facing +Z; size = capital height in m; depth 0 = flat decal; \n for a new line
+- `stitches(path, every: 7mm, length: 4mm, thick: 1.2mm, closed: 0)`: a row of short thread stitches along a path (2D paths lie in the XY plane): seams on seats, leather, bags
+- `blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)`: melt basic shapes into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly
+- `union(a, b, ...)`: true boolean union (removes hidden inner faces)
+- `group(a, b, ...)`: combine shapes without cutting (same as a + b)
+- `sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)`: math helpers; pi is defined
+
+## Methods (chain them; each returns a new shape)
+
+- `.move(x, y, z)`: translate (alias .at)
+- `.rotate(x, y, z)`: rotate in degrees around X, then Y, then Z
+- `.scale(s) / .scale(x, y, z)`: scale around the origin
+- `.mirror(axis)`: keep the shape and add a mirrored copy across x, y or z = 0
+- `.flip(axis)`: mirror only (no copy)
+- `.array(count, dx, dy, dz)`: count copies, each offset by (dx, dy, dz)
+- `.radial(count, axis: y, angle: 360)`: copies rotated around an axis through the origin
+- `.mat(material)`: assign a material (alias .paint)
+- `.grain(axis)`: texture direction: make wood grain / brushing run along x, y or z
+- `.bend(angle, along: y, toward: z)`: curve the shape: points spread along one axis bend toward another (curved backrests, wrap-around wings, arches)
+- `.taper(scale, along: y)`: narrow (or widen) the shape toward the + end of an axis: scale is the size there relative to the - end
+- `.wrinkle(depth: 3mm, size: 8cm, seed: 1)`: soft, uneven surface: dents and folds for cushions, mattresses, bags, cloth (works on dense shapes like cushion)
+- `.smooth(angle: 30) / .flat()`: recompute normals: smooth below angle, hard above
+- `.cut(b) .join(b) .keep(b)`: boolean difference / union / intersection
+- `.blend(r: 2cm)`: melt the parts of this shape into one smooth surface (see blend)
+- `.subdivide(levels: 1)`: smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes
+- `.ground()`: move so the lowest point sits on y = 0
+- `.center()`: move so the bounding box is centered on the origin
+
+## Material presets
+
+Call a preset like a function: `oak = wood(color: #b98a58, rough: 0.5)`. The first unnamed argument is the color.
+
+- `plain`: flat color, no texture: color, rough, metal
+- `plastic`: molded plastic with faint orange-peel: color, rough
+- `wood`: wood grain with rings and pores: color, color2 (dark), rings, planks, size, rough
+- `leather`: pebbled leather: color, detail (pebbles per tile), size, rough
+- `fabric`: woven fabric: color, color2 (weft), detail (threads per tile), size
+- `metal`: brushed metal: color, rough, detail (0 = smooth, 1 = brushed)
+- `chrome`: polished metal: color, rough
+- `concrete`: concrete / plaster: color, size
+- `marble`: veined marble: color, color2 (veins), size, rough
+- `rubber`: matte rubber: color
+- `glass`: transparent glass: color, opacity, rough
+- `neon`: glowing emissive (neon, LEDs, screens): color, glow (strength)
+- `brick`: brick wall: color, color2 (mortar), detail (rows per tile), size
+- `tiles`: square ceramic tiles: color, color2 (grout), detail (tiles per tile), size
+
+## Material options
+
+All presets accept: `color`, `color2`, `rough` (0..1), `metal` (0..1), `size` (meters per
+texture repeat), `bump` (normal-map strength), `opacity` (0..1), `glow` (emission strength),
+`detail` (pattern density: rings, pebbles, threads, rows), `planks` (wood boards per repeat), `seed`,
+`photo` (a photo set name, or 0 for the procedural pattern).
+
+## Photo textures and dirt
+
+When a texture library is present, `leather`, `fabric`, `wood`, brushed `metal`, `concrete`,
+`marble`, `brick`, `tiles` and `rubber` use real CC0 photo scans (ambientCG) instead of the
+procedural pattern. A colour you give tints the scan and keeps its grain; `rough` re-centres its
+roughness; `bump` scales its normal map; `size` overrides the metres one tile covers. Pick a set
+with `photo: "planks"` (sets: leather, fabric, wood, planks, metal, painted, concrete, marble,
+brick, tiles, plastic, rubber) or turn it off with `photo: 0`. The library is the `textures/`
+folder of the repository (`python tools/fetch_textures.py` downloads it); Meshora looks in
+`$MESHORA_TEXTURES`, `./textures`, next to the program and in `~/.meshora/textures`.
+`meshora textures` shows what it found. Without a library the procedural patterns are used.
+
+Every model also gets baked dirt: creases, joints and the area near the floor darken a little,
+the way real objects do. It is stored as vertex colour (glTF `COLOR_0`), so Godot, three.js and
+Blender show it. `set dirt = 0` turns it off, `set dirt = 1` doubles it (default 0.6).
+`.wrinkle(depth, size)` adds soft folds and dents to cushions and cloth. Textured parts also get
+lighter, rubbed edges where the shape curves tightly (rounded corners of leather, wood, paint).
+`stitches(path)` lays a row of thread stitches along a seam; give it the same path as a piping
+or an outline drawn just above the surface.
+
+In the npm package (WebAssembly) the library loads from the same folders through Node;
+`npx meshora textures download` fetches it to `~/.meshora/textures`, and so does
+`meshora textures download` from the Python package.
+
+## Text
+
+`text("SALE $99", size: 0.1, depth: 0.01)` builds letters from a built-in bold font (Inter,
+SIL Open Font License): Latin with Uzbek o' g' and accented letters, Cyrillic with Ўў Ққ Ғғ Ҳҳ,
+digits and signs such as $ € £ ₽ № ° © ®. `size` is the height of capital letters, the text is
+centred on the origin facing +Z, `\n` starts a new line, `align: left|center|right`.
+`depth: 0` gives a flat decal: lay it 1 mm in front of a surface for printed labels.
+
+## File size
+
+Models keep positions, normals, texture coordinates and dirt colours; tangents are left out
+because Godot, three.js and Blender compute them (`set tangents = on` writes them, about 25%
+bigger). `set quality = low` uses 256 px textures. Faces buried inside another closed, opaque
+part (the underside of a top resting on a body, the back of a badge set into a panel) are
+removed before export (`set cull = off` keeps them). Colours of one photo texture share a single
+grey image tinted by the material colour.
+
+Textured materials export three tileable maps per material (base color, occlusion-roughness-
+metallic, normal map; JPEG by default, identical maps stored once) following glTF PBR, so Godot imports them as a StandardMaterial3D with
+no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` above 1).
+`glass` adds `KHR_materials_transmission` and `KHR_materials_ior`, so viewers that support them
+draw real see-through glass; Godot uses the alpha.
+
+## Web profile, LODs and many copies
+
+`set profile = web` (or `meshora build --web`) writes a file about half the size for three.js and
+Babylon.js: 16-bit positions, normals and texture coordinates (`KHR_mesh_quantization`),
+meshopt-compressed buffers (`EXT_meshopt_compression`), JPEG quality 80, textures at most
+512 px, and glass as opaque + transmission so three.js shows it see-through. Godot 4 cannot read
+these extensions: keep the default `full` profile for Godot. `set meshopt = off` keeps the
+16-bit data without compression (no decoder needed).
+
+```js
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+```
+
+`set lod = 2` (or `--lod 2`) also writes `model.lod1.glb` (half the triangles, half-size
+textures) and `model.lod2.glb` (a quarter, quarter-size textures) next to the model. Use them
+with `THREE.LOD`, or load lod2 first to show something at once.
+
+`set merge = on` (or `--merge`) joins all parts into one mesh, so a copy costs one draw call per
+material instead of one per part and material. For many copies of a model, load it once and
+reuse it: `gltf.scene.clone()` shares geometry, materials and textures; an `InstancedMesh` per
+mesh draws all copies at once:
+
+```js
+const src = (await loader.loadAsync('pc_case.glb')).scene;
+src.updateMatrixWorld(true);
+src.traverse(o => {
+  if (!o.isMesh) return;
+  const im = new THREE.InstancedMesh(o.geometry, o.material, spots.length);
+  spots.forEach((p, i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y, p.z).multiply(o.matrixWorld)));
+  scene.add(im);
+});
+```
+
+25 PC cases (web, merged): 25 separate loads = 325 draw calls and 6.5 MB of geometry in memory;
+`InstancedMesh` = 13 draw calls and 267 KB. In Godot use `MultiMeshInstance3D` the same way.
+
+## Output
+
+- `meshora build model.meshora -o model.glb --preview model.png` writes the model and a preview.
+- `meshora check model.meshora` prints size, triangle count, warnings, or the first error.
+- Use `-` as the file to read the script from stdin, and `--json` for one machine-readable line.
+- `meshora mcp` runs an MCP server with two tools: `meshora` (script in, report + preview out,
+  `save` writes the .glb) and `meshora_docs` (this reference). The short guide is inside the tool
+  description, so most agents never need to call `meshora_docs`.
+
+## Examples
+
+Ready scripts to copy and change: furniture (gaming chair, sofa, desk, table, bookshelf, bed,
+floor lamp), shop fittings (PC case, drinks fridge, display table, glass rack), weapons (sword, axe, shield), buildings (house, watchtower, street lantern), props
+(barrel and crate) and a material sheet: https://github.com/xudikk/meshora/tree/main/examples
+Gallery with 3D previews: https://xudikk.github.io/meshora/
