@@ -45,8 +45,9 @@ and error messages that point to the line and suggest the fix (`unknown method '
   plus `.fillet(r)` that rounds every edge of shapes, cuts and gears (hole rims, slot corners),
   and `.fillet(r, edges: top)` / `.chamfer(c, edges: [top, y])` for chosen edges only (the rest
   stay sharp).
-  All of them are closed solids, ready for a slicer; `--step` writes cylinders, cones, spheres and
-  tori as true curved CAD surfaces.
+  All of them are closed solids, ready for a slicer; `--step` writes cylinders, cones, spheres,
+  tori, capsules, rounded boxes and rounded cylinders (their fillets included) as true curved CAD
+  surfaces.
 - **Self-check:** every build reports parts that float (with the move that makes them touch),
   parts in the same place, parts hidden inside others, a model below the floor and parts that are
   not closed solids. `meshora check` adds front, side, top and iso views in one image, so an agent

@@ -3,7 +3,80 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+
+// Texture and image cache, shared with the native program: the same folder and file names
+// (MESHORA_CACHE, else the user cache folder, one subfolder per version). Off with
+// MESHORA_NO_CACHE. Repeat builds of a model skip making its textures again.
+function cacheDir() {
+  if (process.env.MESHORA_NO_CACHE) return null;
+  let base;
+  if (process.env.MESHORA_CACHE) base = process.env.MESHORA_CACHE;
+  else if (process.env.XDG_CACHE_HOME) base = path.join(process.env.XDG_CACHE_HOME, 'meshora');
+  else if (process.env.LOCALAPPDATA) base = path.join(process.env.LOCALAPPDATA, 'meshora', 'cache');
+  else base = path.join(os.homedir(), '.cache', 'meshora');
+  return path.join(base, require('./package.json').version);
+}
+const CACHE = cacheDir();
+globalThis.__meshoraCacheGet = (name) => {
+  if (!CACHE) return undefined;
+  try { return new Uint8Array(fs.readFileSync(path.join(CACHE, name))); } catch (e) { return undefined; }
+};
+globalThis.__meshoraCachePut = (name, data) => {
+  if (!CACHE) return;
+  try {
+    fs.mkdirSync(CACHE, { recursive: true });
+    const tmp = path.join(CACHE, '.' + name + '-' + process.pid);
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, path.join(CACHE, name));
+    // keep the folder small: past 400 files, drop the oldest half
+    const files = fs.readdirSync(CACHE);
+    if (files.length > 400) {
+      const st = files.map((f) => { try { return [fs.statSync(path.join(CACHE, f)).mtimeMs, f]; } catch (e) { return [0, f]; } }).sort((a, b) => a[0] - b[0]);
+      for (const [, f] of st.slice(0, st.length >> 1)) { try { fs.unlinkSync(path.join(CACHE, f)); } catch (e) { /* gone */ } }
+    }
+  } catch (e) { /* a cache that cannot be written is only slower */ }
+};
+
+// Procedural textures on several threads: WebAssembly here runs on one thread, so the
+// pixel rows of a big texture are shared out to worker threads (each with its own copy
+// of the module) and collected in shared memory. MESHORA_THREADS=1 turns this off.
+let pool = null;
+function workers() {
+  if (pool) return pool;
+  const { Worker } = require('worker_threads');
+  const want = Number(process.env.MESHORA_THREADS) || Math.min(8, (os.availableParallelism ? os.availableParallelism() : os.cpus().length));
+  pool = [];
+  for (let i = 0; i < want - 1 && want > 1; i++) {
+    const w = new Worker(path.join(__dirname, 'worker.js'));
+    w.unref();
+    pool.push(w);
+  }
+  return pool;
+}
+globalThis.__meshoraSample = (spec, n) => {
+  const ws = workers();
+  if (ws.length === 0) return undefined;
+  const sab = new SharedArrayBuffer(n * n * 7 * 8);
+  const ctr = new Int32Array(new SharedArrayBuffer(8));
+  // bands of 32 rows, handed round the workers; this thread waits for all of them
+  const bands = [];
+  for (let y = 0; y < n; y += 32) bands.push([y, Math.min(n, y + 32)]);
+  bands.forEach(([y0, y1], i) => ws[i % ws.length].postMessage({ spec, n, y0, y1, sab, ctr: ctr.buffer }));
+  const deadline = Date.now() + 60000;
+  let done;
+  while ((done = Atomics.load(ctr, 0)) < bands.length) {
+    if (Atomics.wait(ctr, 0, done, Math.max(1, deadline - Date.now())) === 'timed-out' && Date.now() >= deadline) return undefined;
+  }
+  if (Atomics.load(ctr, 1) !== 0) return undefined;
+  return new Float64Array(sab);
+};
+
 const wasm = require('./pkg/meshora_wasm.js');
+wasm.use_host_cache();
+wasm.use_host_threads();
+// start the workers now: they load while the first script runs (unref'd, so they never
+// keep the process alive)
+try { workers(); } catch (e) { pool = []; }
 
 const SETS = ['leather', 'fabric', 'wood', 'planks', 'metal', 'painted', 'concrete', 'marble', 'brick', 'tiles', 'plastic', 'rubber'];
 const RAW = 'https://raw.githubusercontent.com/xudikk/meshora/main/textures/';

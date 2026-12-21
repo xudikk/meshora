@@ -69,7 +69,9 @@ with `save`) also writes:
 - **STEP (AP214)**: an assembly with one named part per mesh part, each a closed solid
   (or a surface model if the part is open), flat faces merged into polygons, millimeters, and the
   colour of each part's main material. Opens in FreeCAD, Fusion 360, SolidWorks, Onshape and
-  other CAD programs. The faces are the model's facets (no curved CAD surfaces).
+  other CAD programs. A part that is exactly one cylinder, cone, sphere, torus, capsule,
+  rounded box (`round:` or `.fillet(r)`) or rounded cylinder gets true curved CAD surfaces
+  (planes, cylinders, spheres, tori); other parts are made of the model's flat facets.
 
 ## 3D printing (STL, 3MF)
 

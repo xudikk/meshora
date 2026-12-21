@@ -60,7 +60,21 @@ pub fn srgb_to_lin(c: f64) -> f64 {
 }
 pub fn lin_to_srgb(c: f64) -> f64 {
     let c = clamp(c, 0.0, 1.0);
-    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+    if c <= 0.0031308 {
+        return c * 12.92;
+    }
+    // table with linear steps (within 2e-6 of powf: the same 8-bit values), because a
+    // texture converts every pixel and WebAssembly's powf is slow
+    static T: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| (0..=8192).map(|i| 1.055 * (i as f64 / 8192.0).powf(1.0 / 2.4) - 0.055).collect());
+    let x = c * 8192.0;
+    let i = (x as usize).min(8191);
+    let f = x - i as f64;
+    if i < 64 {
+        // steep near black: exact
+        return 1.055 * c.powf(1.0 / 2.4) - 0.055;
+    }
+    t[i] + (t[i + 1] - t[i]) * f
 }
 
 pub fn parse_hex(s: &str) -> Option<[f64; 3]> {
@@ -560,6 +574,88 @@ fn sample(m: &Material, u: f64, v: f64) -> Sample {
     }
 }
 
+
+const KINDS: [Kind; 13] = [Kind::Plain, Kind::Plastic, Kind::Wood, Kind::Leather, Kind::Fabric, Kind::Metal, Kind::Concrete, Kind::Marble, Kind::Rubber, Kind::Glass, Kind::Emissive, Kind::Brick, Kind::Tiles];
+
+impl Material {
+    /// Everything the texture depends on, as one JSON line (to hand a texture job to
+    /// another WebAssembly instance; `from_spec` reads it back).
+    pub fn to_spec(&self) -> String {
+        let kind = KINDS.iter().position(|k| *k == self.kind).unwrap_or(0);
+        serde_json::json!({
+            "name": self.name, "kind": kind, "color": self.color, "color2": self.color2, "rough": self.rough,
+            "metal": self.metal, "size": self.size, "bump": self.bump, "opacity": self.opacity, "glow": self.glow,
+            "detail": self.detail, "seed": self.seed, "planks": self.planks, "photo": self.photo, "photo_auto": self.photo_auto,
+            "user_color": self.user_color, "user_size": self.user_size, "user_bump": self.user_bump, "lift": self.lift,
+        })
+        .to_string()
+    }
+    pub fn from_spec(s: &str) -> Option<Material> {
+        let j: serde_json::Value = serde_json::from_str(s).ok()?;
+        let f = |k: &str| j.get(k).and_then(|v| v.as_f64());
+        let c3 = |k: &str| -> Option<[f64; 3]> {
+            let a = j.get(k)?.as_array()?;
+            Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
+        };
+        let b = |k: &str| j.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        Some(Material {
+            name: j.get("name")?.as_str()?.to_string(),
+            kind: *KINDS.get(j.get("kind")?.as_u64()? as usize)?,
+            color: c3("color")?,
+            color2: c3("color2")?,
+            rough: f("rough")?,
+            metal: f("metal")?,
+            size: f("size")?,
+            bump: f("bump")?,
+            opacity: f("opacity")?,
+            glow: f("glow")?,
+            detail: f("detail")?,
+            seed: j.get("seed")?.as_u64()? as u32,
+            planks: f("planks")?,
+            photo: j.get("photo").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            photo_auto: b("photo_auto"),
+            user_color: b("user_color"),
+            user_size: b("user_size"),
+            user_bump: b("user_bump"),
+            lift: f("lift")?,
+        })
+    }
+}
+
+/// A host that can spread work over threads where this build cannot (WebAssembly in
+/// Node.js: worker threads): given a material spec and the texture size, returns the
+/// rows of samples (`sample_rows` for all rows), or None to do it here.
+pub type Sampler = fn(&str, usize) -> Option<Vec<f64>>;
+static SAMPLER: std::sync::OnceLock<Sampler> = std::sync::OnceLock::new();
+
+/// Install the host's sampler (first call wins).
+pub fn set_sampler(f: Sampler) {
+    let _ = SAMPLER.set(f);
+}
+
+/// Procedural samples for rows y0..y1 of an n x n texture: per pixel linear colour (3),
+/// occlusion, roughness, metal (0..255) and height = 7 numbers.
+pub fn sample_rows(m: &Material, n: usize, y0: usize, y1: usize) -> Vec<f64> {
+    let mut out = vec![0.0; (y1 - y0) * n * 7];
+    crate::par::chunks(&mut out.chunks_mut(7).collect::<Vec<_>>(), |first, ch| {
+        for (k, o) in ch.iter_mut().enumerate() {
+            let id = y0 * n + first + k;
+            let (x, y) = (id % n, id / n);
+            let s = sample(m, (x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64);
+            o.copy_from_slice(&[
+                s.col[0],
+                s.col[1],
+                s.col[2],
+                (clamp(s.ao, 0.0, 1.0) * 255.0).round(),
+                (clamp(s.rough, 0.0, 1.0) * 255.0).round(),
+                (clamp(s.metal, 0.0, 1.0) * 255.0).round(),
+                s.h,
+            ]);
+        }
+    });
+    out
+}
+
 fn wrap_i(i: i64, p: i64) -> i64 {
     ((i % p) + p) % p
 }
@@ -640,23 +736,9 @@ fn generate_raw(m: &Material, size: usize) -> TexSet {
         return photo_texset(m, &p, size);
     }
     let n = size;
-    let mut px: Vec<([f64; 3], [u8; 3], f64)> = vec![([0.0; 3], [0; 3], 0.0); n * n];
-    crate::par::chunks(&mut px, |first, ch| {
-        for (k, p) in ch.iter_mut().enumerate() {
-            let id = first + k;
-            let (x, y) = (id % n, id / n);
-            let s = sample(m, (x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64);
-            *p = (
-                s.col,
-                [
-                    (clamp(s.ao, 0.0, 1.0) * 255.0).round() as u8,
-                    (clamp(s.rough, 0.0, 1.0) * 255.0).round() as u8,
-                    (clamp(s.metal, 0.0, 1.0) * 255.0).round() as u8,
-                ],
-                s.h,
-            );
-        }
-    });
+    // big textures go to the host's threads when it offers them (WebAssembly in Node.js)
+    let raw = SAMPLER.get().filter(|_| n >= 128).and_then(|f| f(&m.to_spec(), n)).filter(|v| v.len() == n * n * 7).unwrap_or_else(|| sample_rows(m, n, 0, n));
+    let px: Vec<([f64; 3], [u8; 3], f64)> = raw.chunks_exact(7).map(|o| ([o[0], o[1], o[2]], [o[3] as u8, o[4] as u8, o[5] as u8], o[6])).collect();
     let col: Vec<[f64; 3]> = px.iter().map(|p| p.0).collect();
     let orm: Vec<[u8; 3]> = px.iter().map(|p| p.1).collect();
     let hgt: Vec<f64> = px.iter().map(|p| p.2).collect();
@@ -844,4 +926,16 @@ pub fn renorm(data: &[[u8; 3]]) -> Vec<[u8; 3]> {
             [((v.x * 0.5 + 0.5) * 255.0).round() as u8, ((v.y * 0.5 + 0.5) * 255.0).round() as u8, ((v.z * 0.5 + 0.5) * 255.0).round() as u8]
         })
         .collect()
+}
+
+#[cfg(test)]
+mod srgb_tests {
+    #[test]
+    fn table_matches_powf() {
+        for i in 0..100000 {
+            let c = i as f64 / 99999.0;
+            let exact = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+            assert!((super::lin_to_srgb(c) - exact).abs() < 2e-6, "{c}");
+        }
+    }
 }

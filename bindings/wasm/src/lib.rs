@@ -3,6 +3,42 @@
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
+extern "C" {
+    /// set by the npm package: cache entry by file name, or undefined
+    #[wasm_bindgen(js_namespace = globalThis, js_name = __meshoraCacheGet)]
+    fn cache_get_js(name: &str) -> Option<Vec<u8>>;
+    #[wasm_bindgen(js_namespace = globalThis, js_name = __meshoraCachePut)]
+    fn cache_put_js(name: &str, data: &[u8]);
+    /// set by the npm package: texture samples made on worker threads, or undefined
+    #[wasm_bindgen(js_namespace = globalThis, js_name = __meshoraSample)]
+    fn sample_js(spec: &str, n: usize) -> Option<Vec<f64>>;
+}
+
+/// Let the host make procedural texture samples on its worker threads (the npm package
+/// runs `sample_rows` in Node.js workers). Call once before building.
+#[wasm_bindgen]
+pub fn use_host_threads() {
+    meshora::material::set_sampler(|spec, n| sample_js(spec, n));
+}
+
+/// Texture samples for rows y0..y1 of an n x n texture of the material `spec`
+/// (7 numbers per pixel); what a worker thread computes. Empty when the spec is bad.
+#[wasm_bindgen]
+pub fn sample_rows(spec: &str, n: usize, y0: usize, y1: usize) -> Vec<f64> {
+    match meshora::material::Material::from_spec(spec) {
+        Some(m) if y0 < y1 && y1 <= n => meshora::material::sample_rows(&m, n, y0, y1),
+        _ => Vec::new(),
+    }
+}
+
+/// Keep texture and image cache entries in the host's store (the npm package passes a
+/// folder; see index.js). Call once before building.
+#[wasm_bindgen]
+pub fn use_host_cache() {
+    meshora::cache::set_hooks(meshora::cache::Hooks { get: |n| cache_get_js(n), put: |n, d| cache_put_js(n, d) });
+}
+
+#[wasm_bindgen]
 pub struct Output {
     ok: bool,
     report: String,

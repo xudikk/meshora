@@ -269,7 +269,7 @@ cost the file one caster. `set parts = off` writes one mesh per exported name, a
 
 Before export every part is simplified on its own: flat areas keep a few large triangles and
 curved areas keep the triangles their curve needs. The surface moves at most about 0.8 mm on a
-30 cm part (less on small parts), corners keep their normals, texture coordinates and dirt, so
+30 cm part and at most 0.03% of the whole model on small parts (0.45 mm on a 1.5 m chair), corners keep their normals, texture coordinates and dirt, so
 the model looks the same with 2-4 times fewer triangles. Surface detail made by `.wrinkle` keeps its own, finer limit. `set compact = low` keeps more detail,
 `high` removes more, `off` keeps every triangle.
 
@@ -285,7 +285,9 @@ with `save`) also writes:
 - **STEP (AP214)**: an assembly with one named part per mesh part, each a closed solid
   (or a surface model if the part is open), flat faces merged into polygons, millimeters, and the
   colour of each part's main material. Opens in FreeCAD, Fusion 360, SolidWorks, Onshape and
-  other CAD programs. The faces are the model's facets (no curved CAD surfaces).
+  other CAD programs. A part that is exactly one cylinder, cone, sphere, torus, capsule,
+  rounded box (`round:` or `.fillet(r)`) or rounded cylinder gets true curved CAD surfaces
+  (planes, cylinders, spheres, tori); other parts are made of the model's flat facets.
 
 ## 3D printing (STL, 3MF)
 

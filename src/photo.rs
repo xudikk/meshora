@@ -54,16 +54,44 @@ fn registered() -> &'static Mutex<HashMap<String, Arc<Photo>>> {
     R.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Add a photo set from JPEG bytes (colour and OpenGL normal map required). Returns an
-/// error when an image cannot be decoded.
+/// Sets handed over but not decoded yet: name -> (size, colour, normal, rough, ao) JPEGs.
+type Raw = (f64, Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
+fn pending() -> &'static Mutex<HashMap<String, Raw>> {
+    static P: OnceLock<Mutex<HashMap<String, Raw>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Add a photo set from JPEG bytes (colour and OpenGL normal map required). Only the
+/// image headers are read here; the pixels are decoded the first time a material uses the
+/// set (a library has about 48 images and a model uses a few). Returns an error when an
+/// image is not a JPEG.
 pub fn register(name: &str, size: f64, color: &[u8], normal: &[u8], rough: Option<&[u8]>, ao: Option<&[u8]>) -> Result<(), String> {
-    let dec = |b: &[u8], what: &str| decode_jpg(b).ok_or(format!("{name}: cannot read the {what} image (JPEG expected)"));
-    let p = make(name, size, dec(color, "colour")?, dec(normal, "normal")?, rough.map(|b| dec(b, "roughness")).transpose()?, ao.map(|b| dec(b, "occlusion")).transpose()?);
-    registered().lock().map_err(|_| "texture registry busy".to_string())?.insert(name.to_string(), Arc::new(p));
+    let head = |b: &[u8], what: &str| {
+        let mut d = jpeg_decoder::Decoder::new(std::io::Cursor::new(b));
+        d.read_info().map_err(|_| format!("{name}: cannot read the {what} image (JPEG expected)"))
+    };
+    head(color, "colour")?;
+    head(normal, "normal")?;
+    if let Some(b) = rough {
+        head(b, "roughness")?;
+    }
+    if let Some(b) = ao {
+        head(b, "occlusion")?;
+    }
+    registered().lock().map_err(|_| "texture registry busy".to_string())?.remove(name);
+    pending().lock().map_err(|_| "texture registry busy".to_string())?.insert(name.to_string(), (size, color.to_vec(), normal.to_vec(), rough.map(|b| b.to_vec()), ao.map(|b| b.to_vec())));
     if let Ok(mut c) = cache().lock() {
         c.remove(name);
     }
     Ok(())
+}
+
+/// Decode a handed-over set now (first use).
+fn decode_pending(name: &str) -> Option<Arc<Photo>> {
+    let (size, color, normal, rough, ao) = pending().lock().ok()?.remove(name)?;
+    let p = Arc::new(make(name, size, decode_jpg(&color)?, decode_jpg(&normal)?, rough.and_then(|b| decode_jpg(&b)), ao.and_then(|b| decode_jpg(&b))));
+    registered().lock().ok()?.insert(name.to_string(), p.clone());
+    Some(p)
 }
 
 fn make(name: &str, size: f64, color: Img, normal: Img, rough: Option<Img>, ao: Option<Img>) -> Photo {
@@ -117,6 +145,7 @@ fn cache() -> &'static Mutex<HashMap<String, Option<Arc<Photo>>>> {
 /// Names of the sets in the library that can be found from here.
 pub fn available() -> Vec<String> {
     let mut v: Vec<String> = registered().lock().map(|r| r.keys().cloned().collect()).unwrap_or_default();
+    v.extend(pending().lock().map(|r| r.keys().cloned().collect::<Vec<_>>()).unwrap_or_default());
     if let Some((_, j)) = library() {
         for k in j.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
             if !v.contains(&k) {
@@ -133,6 +162,9 @@ pub fn tile_size(name: &str) -> Option<f64> {
     if let Some(p) = registered().lock().ok()?.get(name) {
         return Some(p.size);
     }
+    if let Some(p) = pending().lock().ok()?.get(name) {
+        return Some(p.0);
+    }
     let (_, j) = library()?;
     j.get(name)?.get("size")?.as_f64()
 }
@@ -140,6 +172,9 @@ pub fn tile_size(name: &str) -> Option<f64> {
 pub fn find(name: &str) -> Option<Arc<Photo>> {
     if let Some(p) = registered().lock().ok()?.get(name) {
         return Some(p.clone());
+    }
+    if let Some(p) = decode_pending(name) {
+        return Some(p);
     }
     if cfg!(target_arch = "wasm32") {
         return None;

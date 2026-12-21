@@ -19,6 +19,18 @@ fn wrap(i: i64, p: i64) -> i64 {
     ((i % p) + p) % p
 }
 
+fn grads() -> &'static [[f64; 2]; 4096] {
+    static G: std::sync::OnceLock<Box<[[f64; 2]; 4096]>> = std::sync::OnceLock::new();
+    G.get_or_init(|| {
+        let mut g = Box::new([[0.0; 2]; 4096]);
+        for (i, d) in g.iter_mut().enumerate() {
+            let a = (i as f64 + 0.5) / 4096.0 * std::f64::consts::TAU;
+            *d = [a.cos(), a.sin()];
+        }
+        g
+    })
+}
+
 #[inline]
 fn fade(t: f64) -> f64 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
@@ -31,9 +43,12 @@ pub fn gnoise(x: f64, y: f64, px: i64, py: i64, s: u32) -> f64 {
     let yi = y.floor() as i64;
     let xf = x - xi as f64;
     let yf = y - yi as f64;
+    let dirs = grads();
     let g = |ix: i64, iy: i64, dx: f64, dy: f64| {
-        let a = rnd(wrap(ix, px), wrap(iy, py), s) * std::f64::consts::TAU;
-        a.cos() * dx + a.sin() * dy
+        // gradient direction from a table of 4096 (same as the angle hash/2^32 * 2pi to
+        // within 0.1 degree; no sin/cos per corner, which WebAssembly computes slowly)
+        let d = dirs[(hash3(wrap(ix, px), wrap(iy, py), s) >> 20) as usize];
+        d[0] * dx + d[1] * dy
     };
     let n00 = g(xi, yi, xf, yf);
     let n10 = g(xi + 1, yi, xf - 1.0, yf);

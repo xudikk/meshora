@@ -1,7 +1,8 @@
 //! Small on-disk cache for slow, repeatable work (material textures and their JPEG/PNG
 //! files). An agent usually builds the same model several times while fixing it; with
-//! the cache only the first build pays for the textures. Off on WebAssembly, and when
-//! MESHORA_NO_CACHE is set. Lives in MESHORA_CACHE, else the user cache folder.
+//! the cache only the first build pays for the textures. Off when MESHORA_NO_CACHE is
+//! set. On WebAssembly the host hands in a store (`set_hooks`; the npm package uses the
+//! same folder), else entries stay in memory. Lives in MESHORA_CACHE, else the user cache folder.
 
 /// FNV-1a over bytes, then mixed: stable across runs and platforms.
 pub fn key(parts: &[&[u8]]) -> u64 {
@@ -62,13 +63,67 @@ pub fn put(ns: &str, k: u64, data: &[u8]) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn get(_: &str, _: u64) -> Option<Vec<u8>> {
-    None
+/// Where a host without a file system (WebAssembly) keeps cache entries: read and write
+/// by file name (`tex-<hex>`); the npm package stores them in the same folder as the
+/// native program.
+pub struct Hooks {
+    pub get: fn(&str) -> Option<Vec<u8>>,
+    pub put: fn(&str, &[u8]),
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn put(_: &str, _: u64, _: &[u8]) {}
+static HOOKS: std::sync::OnceLock<Hooks> = std::sync::OnceLock::new();
+
+/// Install the host's cache (first call wins). Without it WebAssembly keeps entries in
+/// memory for the life of the module.
+pub fn set_hooks(h: Hooks) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = HOOKS.set(h);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = h;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn mem() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn get(ns: &str, k: u64) -> Option<Vec<u8>> {
+    let name = format!("{ns}-{k:016x}");
+    if let Some(b) = mem().lock().ok()?.get(&name) {
+        return Some(b.clone());
+    }
+    let b = (HOOKS.get()?.get)(&name)?;
+    remember(name, &b);
+    Some(b)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn remember(name: String, b: &[u8]) {
+    if let Ok(mut m) = mem().lock() {
+        // keep memory bounded: about 64 MB of textures and images
+        let total: usize = m.values().map(|v| v.len()).sum();
+        if total + b.len() > 64 << 20 {
+            m.clear();
+        }
+        m.insert(name, b.to_vec());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn put(ns: &str, k: u64, data: &[u8]) {
+    let name = format!("{ns}-{k:016x}");
+    if let Some(h) = HOOKS.get() {
+        (h.put)(&name, data);
+    }
+    remember(name, data);
+}
 
 /// Cached result of `make`, stored under `ns` and `k`.
 pub fn bytes(ns: &str, k: u64, make: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
