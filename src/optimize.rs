@@ -313,7 +313,7 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
 /// `strict`: also refuse collapses that tilt a face more than about 35 degrees away from
 /// the smooth normals it carries (keeps the shading of a compacted mesh unchanged).
 pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
-    simplify_core(m, ratio, max_err, strict, None, true)
+    simplify_core(m, ratio, max_err, if strict { Some((0.55, 0.82)) } else { None }, None, true)
 }
 
 /// Like `simplify` (positions only: normals and texture coordinates are left for the caller
@@ -354,7 +354,7 @@ pub fn simplify_fast(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
             let mut s = Mesh::new();
             s.tris = m.tris.iter().filter(|t| region(t) == *r).cloned().collect();
             if !s.tris.is_empty() {
-                *o = simplify_core(&s, ratio * 1.6, max_err, false, Some(&pin), false);
+                *o = simplify_core(&s, ratio * 1.6, max_err, None, Some(&pin), false);
             }
         }
     });
@@ -367,12 +367,14 @@ pub fn simplify_fast(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
     if std::env::var_os("MESHORA_DEBUG").is_some() {
         eprintln!("  simplify_fast: {} -> {} in regions, then -> {target} ({:.0} ms so far)", m.tris.len(), merged.tris.len(), tf.ms());
     }
-    simplify_core(&merged, r2, max_err, false, None, false)
+    simplify_core(&merged, r2, max_err, None, None, false)
 }
 
 /// `attrs`: carry normals, texture coordinates and dirt over to moved corners (off when
 /// the caller recomputes them, as blend does).
-fn simplify_core(m: &Mesh, ratio: f64, max_err: f64, strict: bool, lock: Option<&(dyn Fn(V3) -> bool + Sync)>, attrs: bool) -> Mesh {
+/// `tilt`: (smallest cosine between a carried corner normal and the new face, smallest
+/// cosine a face may turn by); None = no limit.
+fn simplify_core(m: &Mesh, ratio: f64, max_err: f64, tilt: Option<(f64, f64)>, lock: Option<&(dyn Fn(V3) -> bool + Sync)>, attrs: bool) -> Mesh {
     let tm = crate::par::Tick::now();
     let mut ids: crate::par::FastMap<[i64; 3], usize> = Default::default();
     let mut pos: Vec<V3> = Vec::new();
@@ -512,10 +514,10 @@ fn simplify_core(m: &Mesh, ratio: f64, max_err: f64, strict: bool, lock: Option<
                 ok = false;
                 break;
             }
-            if strict {
+            if let Some((cmin, fmin)) = tilt {
                 let fnn = n1.norm();
                 let ti = &m.tris[t];
-                if (0..3).any(|k| ti.v[k].n.dot(fnn) < 0.55) || n0.norm().dot(fnn) < 0.82 {
+                if (0..3).any(|k| ti.v[k].n.dot(fnn) < cmin) || n0.norm().dot(fnn) < fmin {
                     ok = false;
                     break;
                 }
@@ -662,7 +664,9 @@ pub fn compact(nodes: &mut [(String, Mesh)], factor: f64) -> usize {
         }
     }
     let model = if lo.x.is_finite() { (hi - lo).len() } else { 1.0 };
-    let floor = (0.00012 * model).clamp(0.00005, 0.0008);
+    // 0.9: 0.03% of the model (was 0.012%): small rounds (a caster, a 5 mm edge) need no
+    // more bands than the whole model shows; about 30% fewer triangles, same look in full view
+    let floor = (0.0003 * model).clamp(0.00005, 0.0008);
     crate::par::chunks(nodes, |_, ch| for (_, m) in ch.iter_mut() {
         let mut parts: Vec<(u32, Mesh)> = Vec::new();
         for t in m.tris.drain(..) {

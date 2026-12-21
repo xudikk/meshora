@@ -53,7 +53,7 @@ cost the file one caster. `set parts = off` writes one mesh per exported name, a
 
 Before export every part is simplified on its own: flat areas keep a few large triangles and
 curved areas keep the triangles their curve needs. The surface moves at most about 0.8 mm on a
-30 cm part (less on small parts), corners keep their normals, texture coordinates and dirt, so
+30 cm part and at most 0.03% of the whole model on small parts (0.45 mm on a 1.5 m chair), corners keep their normals, texture coordinates and dirt, so
 the model looks the same with 2-4 times fewer triangles. Surface detail made by `.wrinkle` keeps its own, finer limit. `set compact = low` keeps more detail,
 `high` removes more, `off` keeps every triangle.
 
