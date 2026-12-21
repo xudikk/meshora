@@ -36,6 +36,10 @@ and error messages that point to the line and suggest the fix (`unknown method '
   surface with soft fillets where they touch, keeping each part's material with a clean border;
   `cut:` carves soft grooves and slots. Cushions, car bodies, handles and creatures stop looking
   like blocks stacked on blocks.
+- **Loops and your own shapes:** `wall = for i in 12: bag(i * 0.5, 0)` repeats a shape (counts,
+  `2..8`, lists, `range()`, nested loops), and `bag(x, z, a: 0) = cushion(...).move(x, 0, z)` defines
+  a reusable shape with parameters. Long lines continue on the next line when it starts with `.`,
+  `+`, `-` or `&`. A 12-bag sandbag wall: 17 lines -> 9 lines, half the characters.
 - **Text and details:** `text("SALE $99")` builds solid letters or flat decals from a built-in font
   (Latin with Uzbek o' g', Cyrillic, $ € № ©); `stitches(path)` lays thread along seams.
 - **Placement:** move, rotate, scale, mirror, flip, linear `array`, `radial` copies, ground, center.
@@ -170,9 +174,9 @@ Without installing anything: `"command": "npx", "args": ["-y", "meshora", "mcp"]
 
 ## Examples
 
-`examples/` and `examples/library/` hold 20 ready scripts: furniture (gaming chair, sofa, desk,
+`examples/` and `examples/library/` hold 21 ready scripts: furniture (gaming chair, sofa, desk,
 table, bookshelf, bed, floor lamp), weapons (sword, axe, shield), buildings (house, watchtower,
-street lantern), neon shop fittings (PC case, drinks fridge, display table, glass rack), props, curved shapes and a material sheet. Browse them in 3D on the
+street lantern), neon shop fittings (PC case, drinks fridge, display table, glass rack), props (a sandbag wall made with a loop), curved shapes and a material sheet. Browse them in 3D on the
 [documentation site](https://xudikk.github.io/meshora/).
 
 ![Example library](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/library.jpg)

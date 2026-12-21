@@ -228,3 +228,52 @@ fn svg_drawing_and_step_file() {
         }
     }
 }
+
+#[test]
+fn long_lines_continue_on_the_next_line() {
+    // a line that starts with an operator (after blank and comment lines) continues the one above
+    let one = ok("a = box(0.2, 0.2, 0.2) + sphere(0.1).move(0, 0.2, 0)\nexport a");
+    let split = ok("a = box(0.2, 0.2, 0.2)\n\n  // the knob\n  + sphere(0.1)\n  .move(0, 0.2, 0)\nexport a");
+    assert_eq!(one["triangles"], split["triangles"]);
+    let cut = ok("a = box(0.2, 0.2, 0.2)\n  - box(0.05, 0.5, 0.05)\nexport a");
+    assert!(cut["triangles"].as_u64().unwrap() > 12);
+    // a trailing ':' lets the loop body start on the next line
+    ok("r = for i in 3:\n  box(0.1, 0.1, 0.1).move(i * 0.2, 0, 0)\nexport r");
+}
+
+#[test]
+fn loops_repeat_shapes_and_values() {
+    let j = ok("row = for i in 12: box(0.1, 0.1, 0.1).move(i * 0.2, 0, 0)\nexport row");
+    assert_eq!(j["parts"].as_array().unwrap().len(), 1);
+    let w = j["size_m"][0].as_f64().unwrap();
+    assert!((w - 2.3).abs() < 1e-6, "{w}");
+    // 2..5 = 2, 3, 4; lists and range() too; nested loops
+    let j = ok("r = for i in 2..5: box(0.1, 0.1, 0.1).move(i, 0, 0)\nexport r");
+    assert!((j["size_m"][0].as_f64().unwrap() - 2.1).abs() < 1e-6);
+    let j = ok("r = for a in [0, 90]: box(1, 0.1, 0.1).rotate(0, a, 0)\nexport r");
+    assert!((j["size_m"][2].as_f64().unwrap() - 1.0).abs() < 1e-6);
+    let j = ok("g = for i in 3: for k in range(0, 1, 0.5): box(0.1, 0.1, 0.1).move(i, 0, k)\nexport g");
+    assert!((j["size_m"][2].as_f64().unwrap() - 0.6).abs() < 1e-6);
+    // a loop of non-shapes is a list (here: points of a profile); the loop name does not leak
+    ok("i = 0.5\np = for a in range(0, 360, 45): [cos(a) * 0.3, sin(a) * 0.3]\nx = extrude(p, 0.1)\ny = box(i, i, i)\nexport x, y");
+    // each round is its own named part in the .glb
+    let r = build("bags = for i in 3: box(0.1, 0.1, 0.1).move(i * 0.3, 0, 0)\nexport bags", BuildOpts::default());
+    let names: Vec<String> = glb_json(&r.glb.unwrap())["nodes"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap_or("").to_string()).collect();
+    assert!(names.iter().any(|n| n == "bags_3"), "{names:?}");
+    assert!(err("a = for i in 2.5: box(1, 1, 1)").contains("whole number"));
+    assert!(err("a = for i 3: box(1, 1, 1)").contains("expected 'in'"));
+    assert!(err("a = for i in 3 box(1, 1, 1)").contains("expected ':'"));
+}
+
+#[test]
+fn own_shapes_with_parameters() {
+    let src = "bag(x, z, a: 0) = cushion(0.5, 0.14, 0.28).rotate(0, a, 0).move(x, 0.07, z)\nb = bag(1, 0) + bag(x: -1, z: 0, a: 90)\nexport b";
+    let j = ok(src);
+    assert!((j["size_m"][0].as_f64().unwrap() - 2.39).abs() < 0.02, "{}", j["size_m"]);
+    assert!(err("b(x) = box(x, x, x)\na = b(1, 2)").contains("takes 1 value, got 2"));
+    assert!(err("b(x) = box(x, x, x)\na = b(y: 1)").contains("Did you mean 'x'"));
+    assert!(err("b(x) = box(x, x, x)\na = b()").contains("missing 'x'"));
+    assert!(err("box(x) = sphere(x)").contains("built-in"));
+    assert!(err("f(n) = f(n)\na = f(1)").contains("too deeply"));
+    assert!(err("b(x) = box(x, x, x).mov(0, 1, 0)\n\na = b(1)").contains("inside b, used on line 3"));
+}

@@ -1,0 +1,14 @@
+// Sandbag wall: 12 bags (rows of 5, 4 and 3) from one definition and one loop.
+set name = "sandbags"
+sand = fabric(#c8b27a, rough: 0.9)
+rope = fabric(#8a6a3c)
+
+// one bag: soft pillow with a tied end, placed at (x, y, z) and turned a degrees
+bag(x, y, z, a: 0) = (cushion(0.5, 0.15, 0.28, soft: 0.7).wrinkle(depth: 4mm, size: 6cm).mat(sand)
+  + torus(0.05, 0.012).rotate(0, 0, 90).move(0.24, 0, 0).mat(rope))
+  .rotate(0, a, 0).move(x, y + 0.075, z)
+
+// row r has 5 - r bags, each row sits in the gaps of the one below
+wall = for r in 3: for i in 5 - r:
+  bag(i * 0.5 - (4 - r) * 0.25, r * 0.14, r * -0.03, a: sin(i * 130 + r * 70) * 4)
+export wall

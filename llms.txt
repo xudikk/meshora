@@ -1,10 +1,12 @@
-Meshora script -> textured .glb (Godot, three.js, Blender). Meters (5cm, 12mm ok), Y up, front = +Z, every shape starts centered on the origin. One statement per line, // comments.
+Meshora script -> textured .glb (Godot, three.js, Blender). Meters (5cm, 12mm ok), Y up, front = +Z, every shape starts centered on the origin. One statement per line; a line starting with . + - & continues the one above. // comments.
 name = expr | export a, b (each a node) | set name = "chair" | set quality = low|medium|high
 Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2, round:r) cone(r,h) tube(r,h,thick) torus(r,thick) capsule(r,h) cushion(w,h,d, soft:0.35) plane(w,d) wedge(w,h,d) prism(sides,r,h) extrude(points,depth, round:r) lathe([[r,y],...]) beam(from,to,size) rod(from,to,r) sweep(profile,path) loft([sections],[heights]) text("SALE", size:0.1, depth:0.01) stitches(path)
 Points (2D, XY plane): rect(w,h, round:r) circle(r) ngon(n,r) arc(r,from,to) spline([[x,y],...]) or [[x,y],...]
 Methods: .move(x,y,z) .rotate(x,y,z) (degrees; rotate first, then move) .scale(s) .mirror(x) (adds mirrored copy) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .bend(deg) .taper(s) .ground()
 Combine: a + b (group) | a - b (cut) | a & b (overlap)
 blend(a, b, ..., r: 2cm, cut: c) melts basic shapes into ONE smooth surface with soft fillets of radius r where they touch; each area keeps its part's material with a clean border. cut: shapes carved out softly (grooves, slots). .blend(r) melts the parts of one shape.
+Loops: row = for i in 12: bag(i * 0.5, 0) (also for i in 2..8 = 2 to 7, for a in [0, 45, 90], range(0, 1, 0.25); each round is its own part; the body may go on the next line).
+Own shapes: bag(x, z, a: 0) = cushion(0.5, 0.14, 0.3).rotate(0, a, 0).move(x, 0.07, z), then bag(1, 0, a: 15).
 Materials: m = leather(#c4161c, rough: 0.6). Presets: wood leather fabric metal chrome plastic rubber concrete marble brick tiles glass neon plain. Options: rough metal size glow opacity.
 
 Rules for good-looking models (avoid the "blocks stacked on blocks" look):

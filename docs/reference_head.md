@@ -11,7 +11,9 @@ one statement per line, plain function calls, clear errors with line numbers.
 - `name = expression` stores a value. `export a, b, c` chooses the parts written to the file
   (each becomes a separate node in Godot). `export seat: a + b` names an exported expression.
 - Methods chain and always return a new shape: `box(1, 0.1, 0.5).move(0, 0.7, 0).mat(oak)`.
-  A line that starts with `.` continues the previous line.
+  Long lines can be split: a line that starts with `.`, `+`, `-`, `&`, `*` or `/` continues the
+  line above, and so does the next line when a line ends with `+ - & * / , = :` or inside
+  `( )` and `[ ]`. Blank lines and `//` comment lines in between are skipped.
 - `a + b` combines shapes (fast, no cutting). `a - b` cuts b out of a (boolean difference),
   `a & b` keeps the overlap (intersection), `union(a, b)` is a true boolean union.
 - Numbers support `+ - * /` and parentheses: `h = 0.72` then `.move(0, h / 2, 0)`.
@@ -30,6 +32,30 @@ top   = box(1.2, 0.04, 0.7, round: 6mm).move(0, 0.74, 0).mat(oak)
 leg   = box(0.04, 0.72, 0.04, round: 3mm).move(0.55, 0.36, 0.3).mat(steel)
 legs  = leg.mirror(x).mirror(z)
 export top, legs
+```
+
+## Loops and your own shapes
+
+`for name in <count | a..b | list>: body` repeats the body and collects the results. A count
+`12` gives 0 to 11, `2..8` gives 2 to 7 (end not included, same as `range(2, 8)`), a list gives its
+items: `[0, 45, 90]`, `range(0, 1, 0.25)`. The loop name can be used in any expression of the body.
+When every round gives a shape, the loop is one group in which each round is its own part
+(`row = for ...` exports `row_1`, `row_2`, ...); otherwise it is a list, handy for points:
+`ring = for a in range(0, 360, 30): [cos(a) * 0.3, sin(a) * 0.3]`. Loops nest
+(`for i in 4: for j in 3: ...`); put one in parentheses to chain a method or combine it:
+`(for i in 6: post.move(i * 0.4, 0, 0)).rotate(0, 30, 0)`. The body may start on the next line.
+
+`name(a, b, c: default) = expression` defines your own shape (or value). Call it like any
+function, with values in order or by name: `bag(0.5, 0)`, `bag(x: 0.5, z: 0, a: 20)`.
+Parameters with a default go last; built-in names cannot be redefined. The body can use names
+defined anywhere above the line where the shape is used.
+
+```
+sand = fabric(#c8b27a)
+bag(x, y, z, a: 0) = cushion(0.5, 0.14, 0.28, soft: 0.6).rotate(0, a, 0).move(x, y + 0.07, z).mat(sand)
+bottom = for i in 7: bag(i * 0.52 - 1.56, 0, 0)
+top = for i in 6: bag(i * 0.52 - 1.3, 0.14, 0, a: 3)
+export bottom, top
 ```
 
 ## Smooth, moulded shapes: blend()

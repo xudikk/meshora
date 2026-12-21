@@ -14,7 +14,7 @@ from typing import Optional as _Optional
 from . import _meshora
 
 __all__ = ["build", "save", "reference", "cheatsheet", "Result"]
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 
 @_dataclass

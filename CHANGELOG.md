@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0 (2026-12-21)
+
+### Added
+- Line continuation: a line that starts with `.`, `+`, `-`, `&`, `*` or `/` continues the line
+  above, also across blank lines and `//` comment lines; a line ending with `:` continues too.
+  (Lines ending with an operator, `,` or `=`, and open brackets, already continued.)
+- `for` loops: `for i in 12: ...`, `for i in 2..8: ...` (end not included), `for a in [0, 45, 90]: ...`,
+  `for t in range(0, 1, 0.25): ...`; the loop name works in any expression of the body; loops
+  nest. Shapes become one group with each round as its own part (`row_1`, `row_2`, ...) and exact
+  copies are stored once; other values become a list (points for a profile, for example).
+- Your own shapes: `bag(x, z, a: 0) = cushion(...).rotate(0, a, 0).move(x, 0, z)`, called with
+  values in order or by name. Clear errors for missing, extra or unknown values, built-in names
+  and endless recursion; an error inside a definition names the line that used it.
+- `range(n)` / `range(from, to, step)`.
+- Example `sandbags.meshora`: a 12-bag wall from one definition and one loop. The same wall written
+  bag by bag: 17 lines, 890 characters, 611 KB; with the loop: 9 lines, 418 characters, 283 KB.
+
 ## 0.4.0 (2026-12-21)
 
 ### Added

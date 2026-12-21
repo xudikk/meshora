@@ -42,6 +42,8 @@ enum Tok {
     Str(String),
     Color(String),
     Sym(char),
+    /// `..` in `for i in 0..12`
+    DotDot,
     Newline,
     Eof,
 }
@@ -83,14 +85,27 @@ fn lex(src: &str) -> Result<Vec<Token>, Error> {
             if depth > 0 {
                 continue;
             }
-            // continuation: next meaningful char is '.', or previous token is an operator
+            // continuation: the next line that holds code starts with '.' or an operator
+            // (+ - & * /), or this line ends with an operator, ',', '=' or ':' (blank lines and
+            // comment-only lines in between are skipped)
             let mut j = i;
-            while j < chars.len() && (chars[j] == ' ' || chars[j] == '\t' || chars[j] == '\r') {
-                j += 1;
+            loop {
+                while j < chars.len() && (chars[j] == ' ' || chars[j] == '\t' || chars[j] == '\r' || chars[j] == '\n') {
+                    j += 1;
+                }
+                if j + 1 < chars.len() && chars[j] == '/' && chars[j + 1] == '/' {
+                    while j < chars.len() && chars[j] != '\n' {
+                        j += 1;
+                    }
+                    continue;
+                }
+                break;
             }
-            let next_dot = j < chars.len() && chars[j] == '.' && !(j + 1 < chars.len() && chars[j + 1].is_ascii_digit());
-            let prev_op = matches!(out.last().map(|t| &t.t), Some(Tok::Sym('+')) | Some(Tok::Sym('-')) | Some(Tok::Sym('&')) | Some(Tok::Sym(',')) | Some(Tok::Sym('=')) | Some(Tok::Sym('*')) | Some(Tok::Sym('/')));
-            if next_dot || prev_op {
+            let at = |k: usize| chars.get(k).copied().unwrap_or('\0');
+            let next_dot = at(j) == '.' && !at(j + 1).is_ascii_digit();
+            let next_op = matches!(at(j), '+' | '-' | '&' | '*') || (at(j) == '/' && at(j + 1) != '/');
+            let prev_op = matches!(out.last().map(|t| &t.t), Some(Tok::Sym('+' | '-' | '&' | ',' | '=' | '*' | '/' | ':')));
+            if next_dot || next_op || prev_op {
                 continue;
             }
             if !matches!(out.last().map(|t| &t.t), Some(Tok::Newline) | None) {
@@ -104,7 +119,7 @@ fn lex(src: &str) -> Result<Vec<Token>, Error> {
         }
         if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit()) {
             let st = i;
-            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == 'e' || ((chars[i] == '-' || chars[i] == '+') && i > st && chars[i - 1] == 'e')) {
+            while i < chars.len() && (chars[i].is_ascii_digit() || (chars[i] == '.' && !(i + 1 < chars.len() && chars[i + 1] == '.')) || chars[i] == 'e' || ((chars[i] == '-' || chars[i] == '+') && i > st && chars[i - 1] == 'e')) {
                 adv!();
             }
             let s: String = chars[st..i].iter().collect();
@@ -160,6 +175,12 @@ fn lex(src: &str) -> Result<Vec<Token>, Error> {
             out.push(Token { t: Tok::Str(s), pos });
             continue;
         }
+        if c == '.' && i + 1 < chars.len() && chars[i + 1] == '.' {
+            adv!();
+            adv!();
+            out.push(Token { t: Tok::DotDot, pos });
+            continue;
+        }
         if "()[],:=.+-*/&".contains(c) {
             if c == '(' || c == '[' {
                 depth += 1;
@@ -191,6 +212,8 @@ enum Expr {
     Method(Box<Node>, String, Vec<Arg>),
     Bin(char, Box<Node>, Box<Node>),
     Neg(Box<Node>),
+    /// `for i in <iter>: body`; iter is a count, a list, or `a..b` (end excluded)
+    For(String, Box<Node>, Option<Box<Node>>, Box<Node>),
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +233,8 @@ enum Stmt {
     Assign(String, Node),
     Export(Vec<(String, Node)>),
     Set(String, Node),
+    /// `name(a, b, c: default) = body`
+    Def(String, Vec<(String, Option<Node>)>, Node),
 }
 
 struct Parser {
@@ -307,10 +332,67 @@ impl Parser {
                 let e = self.expr()?;
                 return Ok(Stmt::Assign(id, e));
             }
+            if self.is_def() {
+                self.next();
+                self.next();
+                let mut params: Vec<(String, Option<Node>)> = Vec::new();
+                while *self.peek() != Tok::Sym(')') {
+                    let p = self.pos();
+                    let pname = match self.next().t {
+                        Tok::Ident(n) => n,
+                        t => return err(p, format!("{id}: parameter names must be plain names like x or size, found {}", describe(&t))),
+                    };
+                    if params.iter().any(|(n, _)| *n == pname) {
+                        return err(p, format!("{id}: parameter '{pname}' is listed twice"));
+                    }
+                    let def = if *self.peek() == Tok::Sym(':') {
+                        self.next();
+                        Some(self.expr()?)
+                    } else {
+                        if params.iter().any(|(_, d)| d.is_some()) {
+                            return err(p, format!("{id}: '{pname}' needs a default (parameters with defaults go last)"));
+                        }
+                        None
+                    };
+                    params.push((pname, def));
+                    if *self.peek() == Tok::Sym(',') {
+                        self.next();
+                    } else if *self.peek() != Tok::Sym(')') {
+                        return err(self.pos(), format!("expected ',' or ')' in parameter list, found {}", describe(self.peek())));
+                    }
+                }
+                self.expect(')')?;
+                self.expect('=')?;
+                let body = self.expr()?;
+                return Ok(Stmt::Def(id, params, body));
+            }
         }
         let e = self.expr()?;
         let _ = e;
-        err(pos, "a line must be `name = ...`, `export name` or `set option = value`")
+        err(pos, "a line must be `name = ...`, `name(a, b) = ...` (your own shape), `export name` or `set option = value`")
+    }
+    /// `name(...) =` at the start of a line: a definition, not a call.
+    fn is_def(&self) -> bool {
+        if self.toks.get(self.i + 1).map(|t| t.t != Tok::Sym('(')).unwrap_or(true) {
+            return false;
+        }
+        let mut d = 0i32;
+        let mut k = self.i + 1;
+        while let Some(t) = self.toks.get(k) {
+            match t.t {
+                Tok::Sym('(') => d += 1,
+                Tok::Sym(')') => {
+                    d -= 1;
+                    if d == 0 {
+                        return self.toks.get(k + 1).map(|t| t.t == Tok::Sym('=')).unwrap_or(false);
+                    }
+                }
+                Tok::Newline | Tok::Eof => return false,
+                _ => {}
+            }
+            k += 1;
+        }
+        false
     }
     fn expr(&mut self) -> Result<Node, Error> {
         let mut l = self.mul()?;
@@ -385,6 +467,26 @@ impl Parser {
             Tok::Num(n) => Expr::Num(n),
             Tok::Str(s) => Expr::Str(s),
             Tok::Color(s) => Expr::Color(s),
+            Tok::Ident(id) if id == "for" && matches!(self.peek(), Tok::Ident(_)) => {
+                let var = if let Tok::Ident(v) = self.next().t { v } else { unreachable!() };
+                match self.next().t {
+                    Tok::Ident(k) if k == "in" => {}
+                    t => return err(pos, format!("for: expected 'in' after '{var}', found {} (write `for i in 12: ...`)", describe(&t))),
+                }
+                let it = self.expr()?;
+                let end = if *self.peek() == Tok::DotDot {
+                    self.next();
+                    Some(Box::new(self.expr()?))
+                } else {
+                    None
+                };
+                if *self.peek() != Tok::Sym(':') {
+                    return err(self.pos(), format!("for: expected ':' before the loop body, found {} (write `for i in 12: box(...).move(i * 0.3, 0, 0)`)", describe(self.peek())));
+                }
+                self.next();
+                let body = self.expr()?;
+                Expr::For(var, Box::new(it), end, Box::new(body))
+            }
             Tok::Ident(id) => {
                 if *self.peek() == Tok::Sym('(') {
                     let a = self.args()?;
@@ -424,6 +526,7 @@ fn describe(t: &Tok) -> String {
         Tok::Str(s) => format!("string \"{s}\""),
         Tok::Color(s) => format!("color {s}"),
         Tok::Sym(c) => format!("'{c}'"),
+        Tok::DotDot => "'..'".into(),
         Tok::Newline => "end of line".into(),
         Tok::Eof => "end of file".into(),
     }
@@ -534,6 +637,36 @@ struct Ctx {
     parts: Vec<String>,
     split: bool,
     compact: f64,
+    /// shapes the script defines itself: `bag(x, a: 0) = ...`
+    funcs: HashMap<String, Rc<FuncDef>>,
+    /// how many of them are running inside each other (stops endless recursion)
+    depth: usize,
+}
+
+struct FuncDef {
+    params: Vec<(String, Option<Node>)>,
+    body: Node,
+}
+
+/// Names the script cannot take for its own definitions.
+const BUILTINS: &[&str] = &[
+    "abs", "arc", "beam", "bezier", "blend", "box", "capsule", "circle", "cone", "cos", "cube", "cushion", "cylinder", "extrude", "group", "label", "lathe", "loft",
+    "max", "melt", "min", "ngon", "pillow", "pipe", "plane", "polygon", "prism", "ramp", "rect", "revolve", "ring", "rod", "round", "sin", "sphere", "spline",
+    "sqrt", "stitch", "stitches", "sweep", "text", "torus", "tube", "union", "wedge", "range", "for", "in", "export", "set", "pi",
+];
+
+/// Most values a `for` loop or range() may produce.
+const MAX_LOOP: usize = 10_000;
+
+fn range_values(a: f64, b: f64, step: f64, at: (usize, usize)) -> Result<Vec<Value>, Error> {
+    if step == 0.0 || !step.is_finite() || !a.is_finite() || !b.is_finite() {
+        return err(at, "range: the step must be a number other than 0");
+    }
+    let n = ((b - a) / step - 1e-9).ceil().max(0.0);
+    if n > MAX_LOOP as f64 {
+        return err(at, format!("range: {n} values is too many (at most {MAX_LOOP})"));
+    }
+    Ok((0..n as usize).map(|k| Value::Num(a + step * k as f64)).collect())
 }
 
 pub const FUNCTIONS: &[(&str, &str)] = &[
@@ -565,6 +698,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)", "melt basic shapes into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly"),
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
+    ("range(n) / range(from, to, step: 1)", "list of numbers: range(4) = [0, 1, 2, 3], range(0, 1, 0.25) = [0, 0.25, 0.5, 0.75] (end not included)"),
     ("sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)", "math helpers; pi is defined"),
 ];
 
@@ -621,7 +755,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 const FN_NAMES: &[&str] = &[
     "box", "sphere", "cylinder", "cone", "tube", "torus", "capsule", "plane", "wedge", "prism", "extrude", "lathe", "rect", "circle", "ngon",
-    "union", "group", "blend", "sweep", "loft", "spline", "bezier", "arc", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
+    "union", "group", "blend", "sweep", "loft", "spline", "bezier", "arc", "range", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
     "chrome", "concrete", "marble", "rubber", "glass", "neon", "emissive", "brick", "tiles",
 ];
 const METHOD_NAMES: &[&str] = &[
@@ -808,8 +942,72 @@ impl Ctx {
                 self.binop(*op, va, vb, n.pos)
             }
             Expr::Call(name, args) => {
+                if let Some(f) = self.funcs.get(name).cloned() {
+                    return self.call_user(name, &f, args, n.pos);
+                }
                 let a = self.eval_args(name, args, n.pos)?;
                 self.call(name, a)
+            }
+            Expr::For(var, it, end, body) => {
+                let items: Vec<Value> = match end {
+                    Some(e) => {
+                        let (a, b) = (self.eval(it)?, self.eval(e)?);
+                        match (a, b) {
+                            (Value::Num(a), Value::Num(b)) => range_values(a, b, 1.0, n.pos)?,
+                            (a, b) => return err(n.pos, format!("for: both ends of a..b must be numbers, got {} and {}", a.kind(), b.kind())),
+                        }
+                    }
+                    None => match self.eval(it)? {
+                        Value::Num(x) if x >= 0.0 && x.fract() == 0.0 => range_values(0.0, x, 1.0, n.pos)?,
+                        Value::Num(x) => return err(n.pos, format!("for: a count must be a whole number 0 or more, got {x} (for i in 12: ..., for i in 1..13: ..., or for a in [0, 45, 90]: ...)")),
+                        Value::List(l) => l,
+                        Value::Sym(s) => {
+                            let names: Vec<&str> = self.vars.keys().map(|k| k.as_str()).collect();
+                            return err(n.pos, format!("for: unknown name '{s}'.{}", suggest(&s, &names)));
+                        }
+                        v => return err(n.pos, format!("for: loop over a count (12), a range (0..12) or a list ([0, 45, 90]), not {}", v.kind())),
+                    },
+                };
+                if items.len() > MAX_LOOP {
+                    return err(n.pos, format!("for: {} rounds is too many (at most {MAX_LOOP})", items.len()));
+                }
+                let saved = self.vars.remove(var);
+                let mut vals = Vec::with_capacity(items.len());
+                let mut fail = None;
+                for v in items {
+                    self.vars.insert(var.clone(), v);
+                    match self.eval(body) {
+                        Ok(Value::Sym(s)) => {
+                            let names: Vec<&str> = self.vars.keys().map(|k| k.as_str()).collect();
+                            fail = Some(Error { line: body.pos.0, col: body.pos.1, msg: format!("unknown name '{s}'.{}", suggest(&s, &names)) });
+                            break;
+                        }
+                        Ok(r) => vals.push(r),
+                        Err(e) => {
+                            fail = Some(e);
+                            break;
+                        }
+                    }
+                }
+                match saved {
+                    Some(v) => self.vars.insert(var.clone(), v),
+                    None => self.vars.remove(var),
+                };
+                if let Some(e) = fail {
+                    return Err(e);
+                }
+                if !vals.is_empty() && vals.iter().all(|v| matches!(v, Value::Mesh(_))) {
+                    // shapes: one group, each round its own part (named name_1, name_2, ...)
+                    let mut r = Mesh::new();
+                    for (k, v) in vals.into_iter().enumerate() {
+                        if let Value::Mesh(m) = v {
+                            let c = if k == 0 { (*m).clone() } else { self.copy_parts((*m).clone()) };
+                            r.merge(&c);
+                        }
+                    }
+                    return Ok(Value::Mesh(Rc::new(r)));
+                }
+                Ok(Value::List(vals))
             }
             Expr::Method(obj, name, args) => {
                 let o = self.eval(obj)?;
@@ -817,6 +1015,66 @@ impl Ctx {
                 self.method(o, name, a)
             }
         }
+    }
+
+    /// Run a shape the script defined: bind its parameters, evaluate its body, put the
+    /// names it hid back.
+    fn call_user(&mut self, name: &str, f: &FuncDef, args: &[Arg], at: (usize, usize)) -> Result<Value, Error> {
+        if self.depth >= 64 {
+            return err(at, format!("{name}: calls itself too deeply (more than 64 levels)"));
+        }
+        let a = self.eval_args(name, args, at)?;
+        let sig = format!(
+            "{name}({})",
+            f.params.iter().map(|(p, d)| if d.is_some() { format!("{p}: ...") } else { p.clone() }).collect::<Vec<_>>().join(", ")
+        );
+        if a.pos.len() > f.params.len() {
+            return err(at, format!("{name}: takes {} value{}, got {} ({sig})", f.params.len(), if f.params.len() == 1 { "" } else { "s" }, a.pos.len()));
+        }
+        let pnames: Vec<&str> = f.params.iter().map(|(p, _)| p.as_str()).collect();
+        for (k, _) in &a.named {
+            if !pnames.contains(&k.as_str()) {
+                return err(at, format!("{name}: unknown option '{k}' ({sig}).{}", suggest(k, &pnames)));
+            }
+        }
+        let saved: Vec<(String, Option<Value>)> = f.params.iter().map(|(p, _)| (p.clone(), self.vars.get(p).cloned())).collect();
+        self.depth += 1;
+        let mut res = Ok(Value::Num(0.0));
+        for (i, (p, def)) in f.params.iter().enumerate() {
+            let v = match a.named.iter().find(|(k, _)| k == p) {
+                Some((_, v)) => Ok(v.clone()),
+                None => match (a.pos.get(i), def) {
+                    (Some(v), _) => Ok(v.clone()),
+                    (None, Some(d)) => self.eval(d),
+                    (None, None) => err(at, format!("{name}: missing '{p}' ({sig})")),
+                },
+            };
+            match v {
+                Ok(v) => {
+                    self.vars.insert(p.clone(), v);
+                }
+                Err(e) => {
+                    res = Err(e);
+                    break;
+                }
+            }
+        }
+        if res.is_ok() {
+            res = self.eval(&f.body).map_err(|mut e| {
+                if e.line != at.0 {
+                    e.msg = format!("{} (inside {name}, used on line {})", e.msg, at.0);
+                }
+                e
+            });
+        }
+        self.depth -= 1;
+        for (p, v) in saved {
+            match v {
+                Some(v) => self.vars.insert(p, v),
+                None => self.vars.remove(&p),
+            };
+        }
+        res
     }
 
     fn eval_args(&mut self, name: &str, args: &[Arg], at: (usize, usize)) -> Result<Args, Error> {
@@ -1284,6 +1542,16 @@ impl Ctx {
                     [r * t.cos(), r * t.sin()]
                 }).collect()))
             }
+            "range" => {
+                a.check_named(&["from", "to", "step"])?;
+                let r = if a.pos.len() == 1 && a.named.is_empty() {
+                    range_values(0.0, a.num(0, "to")?, 1.0, at)?
+                } else {
+                    let (from, to, step) = (a.num(0, "from")?, a.num(1, "to")?, a.num_or(2, "step", 1.0)?);
+                    range_values(from, to, step, at)?
+                };
+                Ok(Value::List(r))
+            }
             "union" | "group" => {
                 let mut acc: Option<Mesh> = None;
                 for v in a.pos.clone() {
@@ -1351,7 +1619,9 @@ impl Ctx {
                 if self.vars.contains_key(name) {
                     return err(at, format!("'{name}' is a variable, not a function (remove the parentheses)"));
                 }
-                err(at, format!("unknown function '{name}'.{}", suggest(name, FN_NAMES)))
+                let mut names: Vec<&str> = FN_NAMES.to_vec();
+                names.extend(self.funcs.keys().map(|k| k.as_str()));
+                err(at, format!("unknown function '{name}'.{}", suggest(name, &names)))
             }
         }
     }
@@ -1663,13 +1933,13 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, merge: false, warnings: Vec::new(), parts: vec![String::new()], split: true, compact: 2.0 };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, merge: false, warnings: Vec::new(), parts: vec![String::new()], split: true, compact: 2.0, funcs: HashMap::new(), depth: 0 };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
         match st {
             Stmt::Assign(name, e) => {
-                if ["export", "set", "pi"].contains(&name.as_str()) {
+                if ["export", "set", "pi", "for", "in"].contains(&name.as_str()) {
                     return err(pos, format!("'{name}' is reserved"));
                 }
                 let v = cx.eval(&e)?;
@@ -1688,6 +1958,12 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                     v => v,
                 };
                 cx.vars.insert(name, v);
+            }
+            Stmt::Def(name, params, body) => {
+                if BUILTINS.contains(&name.as_str()) || crate::material::PRESETS.iter().any(|(p, _)| *p == name) {
+                    return err(pos, format!("'{name}' is a built-in name; give your shape another name, e.g. my_{name}"));
+                }
+                cx.funcs.insert(name, Rc::new(FuncDef { params, body }));
             }
             Stmt::Set(name, e) => {
                 let v = cx.eval(&e)?;
