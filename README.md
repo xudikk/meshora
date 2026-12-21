@@ -100,24 +100,26 @@ and error messages that point to the line and suggest the fix (`unknown method '
 
 In 0.3 the gaming chair was 1,178 KB (full) with 33,630 triangles; in 0.1.0 it was 4.9 MB.
 
-### Speed, memory and CAD (0.8)
+### Speed, memory and CAD (0.9)
 
 Measured with `tools/bench.py` on the same 4-core Linux machine (best of 3; first build of a
 model in brackets, before the texture cache has it). CI runs the same script on every push.
 
-| | Meshora 0.7 | Meshora 0.8 | Sculta 0.4.7 (npm) |
+| | Meshora 0.8 | Meshora 0.9 | Sculta 0.4.7 (npm) |
 |---|---|---|---|
-| Start-up (`--help`) | 3 ms, 10 MB | 2.4 ms, 10 MB | 73 ms, 46 MB |
-| Gear with hub, bore, keyway, set screw, 0.5 mm chamfers | 21.2 s, 405 MB | 0.30 s (0.66 s), 31 MB | 0.45 s, 121 MB |
-| Gear triangles / closed | 8,042 / yes | 4,022 / yes | 3,106 / yes |
-| Gear file, full (web) | 744 KB (193 KB) | 414 KB (83 KB) | 106 KB |
-| Gaming chair | 1.7 s, 147 MB | 1.15 s (1.4 s), 63 MB | 0.33 s, 137 MB |
-| Bolt, nut and washer | 0.48 s | 0.08 s (0.24 s), 15 MB, 3 closed | |
+| Start-up (`--help`) | 2.4 ms, 10 MB | 2.3 ms, 10 MB | 49 ms, 46 MB |
+| Gaming chair (soft cushions) | 1.15 s (1.4 s), 63 MB | 0.23 s (0.42 s), 44 MB | 0.24 s, 132 MB |
+| Chair triangles / closed parts | 5,328 / 30 | 3,785 / 30 | 2,296 / 20 |
+| Gear with hub, bore, keyway, set screw, 0.5 mm chamfers | 0.30 s (0.66 s), 31 MB | 0.21 s (0.44 s), 39 MB | 0.33 s, 124 MB |
+| Gear triangles / closed | 4,022 / yes | 4,022 / yes | 3,106 / yes |
+| Gear file, full (web) | 414 KB (83 KB) | 414 KB (83 KB) | 106 KB |
+| Bolt, nut and washer | 0.08 s (0.24 s), 15 MB | 0.06 s (0.16 s), 14 MB | |
+| npm, textured gear, first build in a new process | 3.9 s | 1.2 s (0.5 s cached) | |
 
 Meshora files carry PBR textures (Sculta's have none), which is most of the full-profile size;
-the web profile is smaller than Sculta's file. The chair is built from soft cushions (`blend`),
-which still takes Meshora longer than Sculta's box-and-cylinder chair. Sculta's own figures for
-its native build (15-26 ms, 6-14 MB) were not measured here; its npm package was.
+the web profile is smaller than Sculta's file. Sculta still makes fewer triangles (its chair has
+no soft cushions). Sculta's own figures for its native build (15-26 ms, 6-14 MB) were not
+measured here; its npm package was.
 
 ### Same chair: Meshora, Sculta and Blender
 

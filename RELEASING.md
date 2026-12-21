@@ -1,7 +1,8 @@
 # Releasing Meshora
 
 1. Set the same version in `Cargo.toml`, `bindings/python/Cargo.toml`, `bindings/python/pyproject.toml`,
-   `bindings/python/python/meshora/__init__.py`, `bindings/wasm/Cargo.toml` and `npm/package.json`.
+   `bindings/python/python/meshora/__init__.py`, `bindings/wasm/Cargo.toml`, `npm/package.json` and
+   `godot/addons/meshora/plugin.cfg`.
 2. Push to `main`, then publish a GitHub Release with the tag `vX.Y.Z`.
 3. The Release workflow tests the code, attaches binaries for Linux, macOS and Windows, and
    publishes to crates.io, PyPI and npm.

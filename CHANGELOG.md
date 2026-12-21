@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.9.0 (2026-12-21)
+
+### Faster
+- Soft shapes (`blend`): the gaming chair builds in about 0.23 s instead of 1.15 s (Sculta's
+  box-and-cylinder chair: 0.24 s on the same machine), with 44 MB instead of 63 MB. Simplifying
+  runs on all cores (8 regions, shared corners held in place, then one pass over the whole),
+  cushion distances need half the work, long outlines use their edge index, the grid is a little
+  coarser (85 cells across, half the thinnest part), and dirt is baked on the final corners.
+- npm (WebAssembly): photo texture sets are decoded the first time a material uses them instead
+  of all 48 images at start-up; procedural textures are made on worker threads; textures and
+  their image files go to the same disk cache as the native program. Textured gear: 3.9 s ->
+  about 1.2 s for the first build, about 0.5 s when the cache has it.
+- Noise uses a table of directions instead of sin/cos, colour conversion a table instead of powf.
+
+### Smaller
+- About 30% fewer triangles with the same look in a full view: small parts may now move up to
+  0.03% of the whole model (0.45 mm on a 1.5 m chair; was 0.012%). Chair 5,317 -> 3,785,
+  example gaming chair 10,358 -> 7,274. Mechanical parts keep their finer limit. `set compact = low`
+  keeps more.
+
+### CAD
+- STEP: rounded boxes (`round:` or `.fillet(r)`), rounded cylinders and capsules are written as
+  true planes, quarter cylinders, sphere corners and torus rims (before: flat facets). Checked
+  with OpenCascade: right volumes, every edge used once each way.
+
+### Fixed
+- Thin, flat cushions in a `blend` could get holes at coarse grids (the cushion distance can read
+  up to twice too far; the block test now allows for it).
+
+### Release
+- Intel macOS binaries are cross-built on Apple silicon runners (macos-13 runners are retired).
+
 ## 0.8.0 (2026-12-21)
 
 ### Faster
