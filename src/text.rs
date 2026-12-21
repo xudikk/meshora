@@ -291,9 +291,9 @@ pub fn text(s: &str, o: &TextOpts) -> Result<Mesh, String> {
         let ring = bridge(outer.clone(), holes.clone());
         for t in ears(&ring) {
             let (a, b, c) = (ring[t[0]], ring[t[1]], ring[t[2]]);
-            m.tris.push(Tri { v: [vx(a, z1, fz), vx(b, z1, fz), vx(c, z1, fz)], mat: None, wrap: [0.0; 2] });
+            m.tris.push(Tri { v: [vx(a, z1, fz), vx(b, z1, fz), vx(c, z1, fz)], mat: None, wrap: [0.0; 2], part: 0 });
             if o.depth > 0.0 {
-                m.tris.push(Tri { v: [vx(a, z0, -fz), vx(c, z0, -fz), vx(b, z0, -fz)], mat: None, wrap: [0.0; 2] });
+                m.tris.push(Tri { v: [vx(a, z0, -fz), vx(c, z0, -fz), vx(b, z0, -fz)], mat: None, wrap: [0.0; 2], part: 0 });
             }
         }
         if o.depth > 0.0 {

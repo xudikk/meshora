@@ -106,8 +106,12 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     if let Some(n) = o.lods {
         scene.lods = n.min(3);
     }
+    if scene.split && !scene.merge {
+        scene.instances = optimize::find_instances(&scene.nodes, &scene.part_names);
+    }
     bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
     let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
+    let compacted = optimize::compact(&mut scene.nodes, scene.compact);
     if scene.merge && scene.nodes.len() > 1 {
         let mut all = mesh::Mesh::new();
         for (_, m) in scene.nodes.drain(..) {
@@ -124,9 +128,10 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     let (lo, hi) = st.bounds;
     let sz = hi - lo;
     report.push_str(&format!(
-        "ok {}: {} triangles, {} vertices, {:.2} x {:.2} x {:.2} m (w h d), {} KB\nparts: {}\nmaterials: {}\n",
+        "ok {}: {} triangles{}, {} vertices, {:.2} x {:.2} x {:.2} m (w h d), {} KB\nparts: {}\nmaterials: {}\n",
         scene.name,
         st.triangles,
+        if st.copies > 0 { format!(" ({} stored, {} parts reuse a copy)", st.stored_triangles, st.copies) } else { String::new() },
         st.vertices,
         sz.x,
         sz.y,
@@ -136,6 +141,9 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         if st.materials.is_empty() { "-".into() } else { st.materials.join(", ") },
     ));
     js["triangles"] = serde_json::json!(st.triangles);
+    js["stored_triangles"] = serde_json::json!(st.stored_triangles);
+    js["vertices"] = serde_json::json!(st.vertices);
+    js["copies"] = serde_json::json!(st.copies);
     js["size_m"] = serde_json::json!([sz.x, sz.y, sz.z]);
     js["min"] = serde_json::json!([lo.x, lo.y, lo.z]);
     js["max"] = serde_json::json!([hi.x, hi.y, hi.z]);
@@ -168,6 +176,10 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         report.push_str(&format!("hidden faces removed: {hidden} triangles\n"));
     }
     js["hidden_removed"] = serde_json::json!(hidden);
+    if compacted > 0 {
+        report.push_str(&format!("flat-area triangles removed: {compacted}\n"));
+    }
+    js["compacted"] = serde_json::json!(compacted);
     for w in &scene.warnings {
         report.push_str(&format!("warning: {w}\n"));
     }

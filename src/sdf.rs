@@ -562,7 +562,7 @@ pub fn paint(f: &Field, m: &mut Mesh) {
                         v
                     };
                     let (p01, p02) = (cut(i0, i1), cut(i0, i2));
-                    let mk = |v: [Vertex; 3], mt: Option<usize>| Tri { v, mat: mt, wrap: [0.0; 2] };
+                    let mk = |v: [Vertex; 3], mt: Option<usize>| Tri { v, mat: mt, wrap: [0.0; 2], part: 0 };
                     out.push(mk([t.v[i0], p01, p02], b));
                     out.push(mk([p01, t.v[i1], t.v[i2]], a));
                     out.push(mk([p01, t.v[i2], p02], a));

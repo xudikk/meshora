@@ -30,6 +30,8 @@ pub struct Tri {
     pub mat: Option<usize>,
     /// circumference (m) of a wrapped u / v coordinate, 0 = not wrapped
     pub wrap: [f64; 2],
+    /// which named part this triangle belongs to (index into Scene::part_names, 0 = unnamed)
+    pub part: u32,
 }
 
 impl Tri {
@@ -97,7 +99,7 @@ impl Mesh {
         Mesh { tris: Vec::new(), pieces: Vec::new() }
     }
     pub fn push(&mut self, a: Vertex, b: Vertex, c: Vertex) {
-        let t = Tri { v: [a, b, c], mat: None, wrap: [0.0; 2] };
+        let t = Tri { v: [a, b, c], mat: None, wrap: [0.0; 2], part: 0 };
         if t.area() > 1e-14 {
             self.tris.push(t);
         }
@@ -130,7 +132,7 @@ impl Mesh {
                 if flip {
                     v.swap(1, 2);
                 }
-                Tri { v, mat: t.mat, wrap: t.wrap }
+                Tri { v, mat: t.mat, wrap: t.wrap, part: t.part }
             })
             .collect();
         Mesh { tris, pieces: self.pieces.iter().map(|p| p.transformed(m)).collect() }

@@ -359,7 +359,7 @@ pub fn loft(sections: &[Vec<[f64; 2]>], heights_in: &[f64], caps: bool, smooth: 
                     v
                 };
                 let (a, b, cc) = (mk(tri[0]), mk(tri[1]), mk(tri[2]));
-                let t = Tri { v: [a, b, cc], mat: None, wrap: [0.0; 2] };
+                let t = Tri { v: [a, b, cc], mat: None, wrap: [0.0; 2], part: 0 };
                 if t.face_normal().y * up > 0.0 {
                     m.push(a, b, cc);
                 } else {
@@ -460,7 +460,7 @@ fn loop_once(m: &Mesh) -> Mesh {
         let (m01, m12, m20) = (mid(0, 1), mid(1, 2), mid(2, 0));
         let (c0, c1, c2) = (corner(0), corner(1), corner(2));
         for v in [[c0, m01, m20], [m01, c1, m12], [m20, m12, c2], [m01, m12, m20]] {
-            out.tris.push(Tri { v, mat: t.mat, wrap: t.wrap });
+            out.tris.push(Tri { v, mat: t.mat, wrap: t.wrap, part: t.part });
         }
     }
     out

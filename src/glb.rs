@@ -19,7 +19,12 @@ impl TexCache {
 }
 
 pub struct Stats {
+    /// triangles drawn (shared copies counted once per copy)
     pub triangles: usize,
+    /// triangles stored in the file
+    pub stored_triangles: usize,
+    /// parts written as copies of another part's mesh
+    pub copies: usize,
     pub vertices: usize,
     pub bounds: (V3, V3),
     pub materials: Vec<String>,
@@ -227,6 +232,64 @@ fn collect_ext(v: &J, out: &mut Vec<String>) {
     }
 }
 
+/// Bounds of everything in the scene.
+fn scene_bounds(scene: &Scene) -> (V3, V3) {
+    let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = -lo;
+    for (_, m) in &scene.nodes {
+        if !m.tris.is_empty() {
+            let (a, b) = m.bounds();
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+    }
+    if lo.x.is_finite() { (lo, hi) } else { (V3::ZERO, V3::ZERO) }
+}
+
+/// Split every scene node into its named parts: (name, scene node index, triangles).
+/// Copies that share a name get _l / _r (left / right as seen from the front) for a
+/// mirrored pair, otherwise _1, _2, ...
+pub fn split_parts(scene: &Scene) -> Vec<(String, usize, Vec<&Tri>, u32)> {
+    let mut out = Vec::new();
+    for (si, (name, mesh)) in scene.nodes.iter().enumerate() {
+        let mut order: Vec<u32> = Vec::new();
+        let mut by: HashMap<u32, Vec<&Tri>> = HashMap::new();
+        for t in &mesh.tris {
+            let id = if scene.split { t.part } else { 0 };
+            by.entry(id).or_insert_with(|| {
+                order.push(id);
+                Vec::new()
+            }).push(t);
+        }
+        if order.len() <= 1 {
+            out.push((name.clone(), si, mesh.tris.iter().collect(), u32::MAX));
+            continue;
+        }
+        let base = |id: u32| -> String {
+            let n = scene.part_names.get(id as usize).cloned().unwrap_or_default();
+            if n.is_empty() { name.clone() } else { n }
+        };
+        let centre: HashMap<u32, f64> = by.iter().map(|(&id, ts)| (id, ts.iter().map(|t| (t.v[0].p.x + t.v[1].p.x + t.v[2].p.x) / 3.0).sum::<f64>() / ts.len().max(1) as f64)).collect();
+        let cx = |id: u32| centre[&id];
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for &id in &order {
+            let b = base(id);
+            let same: Vec<u32> = order.iter().copied().filter(|&o| base(o) == b).collect();
+            let label = if same.len() == 1 {
+                b
+            } else if same.len() == 2 && cx(same[0]) * cx(same[1]) < 0.0 {
+                format!("{b}_{}", if cx(id) < 0.0 { "l" } else { "r" })
+            } else {
+                let k = seen.entry(b.clone()).or_insert(0);
+                *k += 1;
+                format!("{b}_{k}")
+            };
+            out.push((label, si, by.remove(&id).unwrap_or_default(), id));
+        }
+    }
+    out
+}
+
 pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mats = material_table(scene);
     let default_idx = mats.len() - 1;
@@ -297,10 +360,34 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         }
     }
 
+    // each named part of a scene node becomes its own mesh (a child node), so it can be
+    // picked and edited on its own in Godot or Blender
+    let items = split_parts(scene);
+    let mut node_group: Vec<usize> = Vec::new();
+    let mut split_groups: Vec<bool> = vec![false; scene.nodes.len()];
+    for (_, si, _, _) in &items {
+        if items.iter().filter(|(_, s, _, _)| s == si).count() > 1 {
+            split_groups[*si] = true;
+        }
+    }
+
+    let inst: HashMap<u32, (u32, M4)> = if scene.split && !scene.merge { scene.instances.iter().map(|&(c, s, m)| (c, (s, m))).collect() } else { HashMap::new() };
+    let mut node_of_part: HashMap<u32, usize> = HashMap::new();
+    let mut node_tris: Vec<usize> = Vec::new();
+    // (name, scene node, source node, transform)
+    let mut inst_nodes: Vec<(String, usize, usize, M4)> = Vec::new();
+
     // pass 1: materials and per-primitive vertex data
-    for (name, mesh) in &scene.nodes {
+    for (name, si, mtris, pid) in &items {
+        if let Some(&(src, m)) = inst.get(pid) {
+            if let Some(&sn) = node_of_part.get(&src) {
+                inst_nodes.push((name.clone(), *si, sn, m));
+                continue;
+            }
+        }
+        let tris_before = tri_count;
         let mut groups: Vec<(usize, Vec<&Tri>)> = Vec::new();
-        for t in &mesh.tris {
+        for &t in mtris {
             let mi = t.mat.unwrap_or(default_idx);
             match groups.iter_mut().find(|(i, _)| *i == mi) {
                 Some(g) => g.1.push(t),
@@ -501,6 +588,11 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         }
         if any {
             node_names.push(name.clone());
+            node_group.push(*si);
+            node_tris.push(tri_count - tris_before);
+            if *pid != u32::MAX {
+                node_of_part.insert(*pid, node_names.len() - 1);
+            }
         }
     }
 
@@ -539,6 +631,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
 
     // pass 2: write buffers, one mesh + node per scene node
     let mut st = Streams::default();
+    let mut node_q: Vec<M4> = Vec::new();
     for (ni, name) in node_names.iter().enumerate() {
         let mine: Vec<&Prim> = prims.iter().filter(|p| p.node == ni).collect();
         // web: positions as 16-bit integers; the node's translation and uniform scale
@@ -630,11 +723,33 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         if web {
             node["translation"] = json!([nlo[0], nlo[1], nlo[2]]);
             node["scale"] = json!([qs, qs, qs]);
+            node_q.push(M4::translate(v3(nlo[0] as f64, nlo[1] as f64, nlo[2] as f64)).mul(M4::scale(v3(qs, qs, qs))));
+        } else {
+            node_q.push(M4::identity());
         }
         nodes.push(node);
     }
     st.write(&mut w, &mut accessors);
-    let children: Vec<usize> = (0..nodes.len()).collect();
+    // copies reuse the source part's mesh with their own transform
+    let mut shared_tris = 0;
+    for (name, si, sn, m) in &inst_nodes {
+        let t = m.mul(node_q[*sn]);
+        let r = &t.m;
+        let mat = [r[0][0], r[1][0], r[2][0], 0.0, r[0][1], r[1][1], r[2][1], 0.0, r[0][2], r[1][2], r[2][2], 0.0, r[0][3], r[1][3], r[2][3], 1.0];
+        nodes.push(json!({"name": name, "mesh": *sn, "matrix": mat}));
+        node_group.push(*si);
+        shared_tris += node_tris[*sn];
+    }
+    let mut children: Vec<usize> = Vec::new();
+    for (si, (gname, _)) in scene.nodes.iter().enumerate() {
+        let mine: Vec<usize> = (0..node_group.len()).filter(|&k| node_group[k] == si).collect();
+        if split_groups[si] && !mine.is_empty() {
+            nodes.push(json!({"name": gname, "children": mine}));
+            children.push(nodes.len() - 1);
+        } else {
+            children.extend(mine);
+        }
+    }
     nodes.push(json!({"name": scene.name, "children": children}));
     let root = nodes.len() - 1;
     let mut bin = w.bin;
@@ -699,7 +814,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     out.extend_from_slice(&(bin.data.len() as u32).to_le_bytes());
     out.extend_from_slice(b"BIN\0");
     out.extend_from_slice(&bin.data);
-    let stats = Stats { triangles: tri_count, vertices: vert_count, bounds: (lo, hi), materials: used_names, bytes: out.len() };
+    let stats = Stats { triangles: tri_count + shared_tris, stored_triangles: tri_count, copies: inst_nodes.len(), vertices: vert_count, bounds: scene_bounds(scene), materials: used_names, bytes: out.len() };
     (out, stats)
 }
 
@@ -890,7 +1005,7 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
                     if t.len() < 3 {
                         break;
                     }
-                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat, wrap: [0.0; 2] };
+                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat, wrap: [0.0; 2], part: 0 };
                     if nor.is_none() {
                         let f = tri.face_normal();
                         for v in tri.v.iter_mut() {
@@ -912,5 +1027,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, lods: 0, merge: false, warnings: vec![] })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, lods: 0, merge: false, warnings: vec![], part_names: vec![String::new()], split: true, compact: 0.0, instances: Vec::new() })
 }

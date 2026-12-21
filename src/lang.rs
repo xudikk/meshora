@@ -480,6 +480,16 @@ pub struct Scene {
     /// join all parts into one mesh (one draw call per material)
     pub merge: bool,
     pub warnings: Vec<String>,
+    /// names of the parts triangles point to (Tri::part); index 0 is "" (unnamed)
+    pub part_names: Vec<String>,
+    /// write each named part as its own mesh (child node) for easy editing
+    pub split: bool,
+    /// how far (as a fraction of each part's size) the compact pass may move the surface
+    /// while removing triangles that add no visible detail; 0 = off
+    pub compact: f64,
+    /// parts written as a second node that reuses another part's mesh:
+    /// (copy part, source part, source-to-copy transform)
+    pub instances: Vec<(u32, u32, crate::math::M4)>,
 }
 
 impl Scene {
@@ -499,6 +509,10 @@ impl Scene {
             lods: 0,
             merge: self.merge,
             warnings: Vec::new(),
+            part_names: self.part_names.clone(),
+            split: self.split,
+            compact: self.compact,
+            instances: self.instances.clone(),
         }
     }
 }
@@ -517,6 +531,9 @@ struct Ctx {
     lods: usize,
     merge: bool,
     warnings: Vec<String>,
+    parts: Vec<String>,
+    split: bool,
+    compact: f64,
 }
 
 pub const FUNCTIONS: &[(&str, &str)] = &[
@@ -712,6 +729,54 @@ fn pts_value(p: Vec<[f64; 2]>) -> Value {
 }
 
 impl Ctx {
+    /// A new part id with this name ("" = not named yet).
+    fn fresh_part(&mut self, name: &str) -> u32 {
+        self.parts.push(name.to_string());
+        (self.parts.len() - 1) as u32
+    }
+
+    /// A copy (mirror, array, radial) is its own part: give its triangles new part ids.
+    fn copy_parts(&mut self, mut m: Mesh) -> Mesh {
+        let mut map: HashMap<u32, u32> = HashMap::new();
+        for t in m.tris.iter_mut() {
+            let id = match map.get(&t.part) {
+                Some(&id) => id,
+                None => {
+                    let nm = self.parts[t.part as usize].clone();
+                    let id = self.fresh_part(&nm);
+                    map.insert(t.part, id);
+                    id
+                }
+            };
+            t.part = id;
+        }
+        m
+    }
+
+    /// Parts that have no name yet take the name of the variable (or export item) they are given.
+    fn name_parts(&mut self, m: Rc<Mesh>, name: &str) -> Rc<Mesh> {
+        if !m.tris.iter().any(|t| self.parts[t.part as usize].is_empty()) {
+            return m;
+        }
+        let mut map: HashMap<u32, u32> = HashMap::new();
+        let mut out = (*m).clone();
+        for t in out.tris.iter_mut() {
+            if !self.parts[t.part as usize].is_empty() {
+                continue;
+            }
+            let id = match map.get(&t.part) {
+                Some(&id) => id,
+                None => {
+                    let id = self.fresh_part(name);
+                    map.insert(t.part, id);
+                    id
+                }
+            };
+            t.part = id;
+        }
+        Rc::new(out)
+    }
+
     fn eval(&mut self, n: &Node) -> Result<Value, Error> {
         match &n.e {
             Expr::Num(x) => Ok(Value::Num(*x)),
@@ -805,8 +870,22 @@ impl Ctx {
                         m.merge(&mb);
                         m
                     }
-                    '-' => csg::subtract(&ma, &mb),
-                    _ => csg::intersect(&ma, &mb),
+                    _ => {
+                        let mut r = if op == '-' { csg::subtract(&ma, &mb) } else { csg::intersect(&ma, &mb) };
+                        // faces made by the cutter belong to the part that was cut
+                        let mut count: HashMap<u32, usize> = HashMap::new();
+                        for t in &ma.tris {
+                            *count.entry(t.part).or_default() += 1;
+                        }
+                        if let Some((&main, _)) = count.iter().max_by_key(|(_, n)| **n) {
+                            for t in r.tris.iter_mut() {
+                                if !count.contains_key(&t.part) {
+                                    t.part = main;
+                                }
+                            }
+                        }
+                        r
+                    }
                 })))
             }
             (_, Value::Sym(s), _) | (_, _, Value::Sym(s)) => {
@@ -1371,8 +1450,11 @@ impl Ctx {
                 let mirrored = m.transformed(&M4::scale(s));
                 if name == "flip" {
                     out(mirrored)
+                } else if mirrored.tris.is_empty() {
+                    out((*m).clone())
                 } else {
                     let mut r = (*m).clone();
+                    let mirrored = self.copy_parts(mirrored);
                     r.merge(&mirrored);
                     out(r)
                 }
@@ -1448,7 +1530,9 @@ impl Ctx {
                 let d = v3(a.num_or(1, "x", 0.0)?, a.num_or(2, "y", 0.0)?, a.num_or(3, "z", 0.0)?);
                 let mut r = Mesh::new();
                 for i in 0..n {
-                    r.merge(&m.transformed(&M4::translate(d * i as f64)));
+                    let c = m.transformed(&M4::translate(d * i as f64));
+                    let c = if i == 0 { c } else { self.copy_parts(c) };
+                    r.merge(&c);
                 }
                 out(r)
             }
@@ -1465,7 +1549,9 @@ impl Ctx {
                 axis.set(ax, 1.0);
                 let mut r = Mesh::new();
                 for i in 0..n {
-                    r.merge(&m.transformed(&M4::rot_axis(axis, step * i as f64)));
+                    let c = m.transformed(&M4::rot_axis(axis, step * i as f64));
+                    let c = if i == 0 { c } else { self.copy_parts(c) };
+                    r.merge(&c);
                 }
                 out(r)
             }
@@ -1576,7 +1662,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, merge: false, warnings: Vec::new() };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, merge: false, warnings: Vec::new(), parts: vec![String::new()], split: true, compact: 2.0 };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -1593,9 +1679,13 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                 if let Value::Mat(i) = v {
                     cx.materials[i].name = name.clone();
                 }
-                if let Value::Mesh(_) = v {
-                    last_mesh = Some(name.clone());
-                }
+                let v = match v {
+                    Value::Mesh(m) => {
+                        last_mesh = Some(name.clone());
+                        Value::Mesh(cx.name_parts(m, &name))
+                    }
+                    v => v,
+                };
                 cx.vars.insert(name, v);
             }
             Stmt::Set(name, e) => {
@@ -1620,6 +1710,18 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                     ("lod", Value::Num(n)) | ("lods", Value::Num(n)) => cx.lods = (n.max(0.0) as usize).min(3),
                     ("merge", Value::Num(n)) => cx.merge = n > 0.0,
                     ("merge", Value::Sym(s)) | ("merge", Value::Str(s)) => cx.merge = matches!(s.as_str(), "on" | "yes" | "true"),
+                    ("parts", Value::Num(n)) => cx.split = n > 0.0,
+                    ("parts", Value::Sym(s)) | ("parts", Value::Str(s)) => cx.split = matches!(s.as_str(), "on" | "yes" | "true" | "split"),
+                    ("compact", Value::Num(n)) => cx.compact = n.clamp(0.0, 4.0),
+                    ("compact", Value::Sym(s)) | ("compact", Value::Str(s)) => {
+                        cx.compact = match s.as_str() {
+                            "off" | "no" | "false" => 0.0,
+                            "low" | "light" => 1.0,
+                            "on" | "yes" | "true" | "medium" => 2.0,
+                            "high" | "strong" => 3.0,
+                            _ => return err(pos, "compact must be off, low, medium or high"),
+                        }
+                    }
                     ("cull", Value::Num(n)) => cx.cull = n > 0.0,
                     ("cull", Value::Sym(s)) | ("cull", Value::Str(s)) => cx.cull = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("meshopt", Value::Num(n)) => cx.meshopt = n > 0.0,
@@ -1642,13 +1744,14 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         }
                         _ => return err(pos, "quality must be low, medium, high or lossless"),
                     },
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt, cull, lod, merge)")),
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt, cull, lod, merge, parts, compact)")),
                 }
             }
             Stmt::Export(items) => {
                 for (name, e) in items {
                     let v = cx.eval(&e)?;
                     let m = cx.want_mesh(v, e.pos, "export")?;
+                    let m = cx.name_parts(m, &name);
                     if m.tris.is_empty() {
                         cx.warnings.push(format!("line {}: '{name}' is empty (a cut may have removed everything)", e.pos.0));
                     }
@@ -1673,5 +1776,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, lods: cx.lods, merge: cx.merge, warnings: cx.warnings })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, lods: cx.lods, merge: cx.merge, warnings: cx.warnings, part_names: cx.parts, split: cx.split, compact: cx.compact, instances: Vec::new() })
 }

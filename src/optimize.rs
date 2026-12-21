@@ -307,6 +307,12 @@ impl Ord for Cand {
 /// removal changes the surface least (quadric error), never moving the surface more
 /// than `max_err` meters. Normals, texture coordinates and dirt stay with each corner.
 pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
+    simplify_with(m, ratio, max_err, false)
+}
+
+/// `strict`: also refuse collapses that tilt a face more than about 35 degrees away from
+/// the smooth normals it carries (keeps the shading of a compacted mesh unchanged).
+pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
     let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
     let mut pos: Vec<V3> = Vec::new();
     let mut tris: Vec<[usize; 3]> = Vec::new();
@@ -322,6 +328,7 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
         tris.push(r);
     }
     let nv = pos.len();
+    let orig = tris.clone();
     let mut alive = vec![true; tris.len()];
     let mut vt: Vec<Vec<usize>> = vec![Vec::new(); nv];
     let mut q: Vec<Quadric> = vec![[0.0; 10]; nv];
@@ -354,7 +361,10 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
             edge_tris.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(ti);
         }
     }
-    for (&(a, b), ts) in &edge_tris {
+    let mut border_keys: Vec<&(usize, usize)> = edge_tris.keys().collect();
+    border_keys.sort_unstable();
+    for &(a, b) in border_keys {
+        let ts = &edge_tris[&(a, b)];
         let border = ts.len() == 1 || ts.iter().any(|&t| m.tris[t].mat != m.tris[ts[0]].mat);
         if !border {
             continue;
@@ -378,7 +388,10 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
         qadd(&mut qq, &q[v]);
         heap.push(Cand(qerr(&qq, pos[v]), u, v, ver[u], ver[v]));
     };
-    for &(a, b) in edge_tris.keys() {
+    // sorted so equal costs always collapse in the same order (same script, same file)
+    let mut keys: Vec<(usize, usize)> = edge_tris.keys().copied().collect();
+    keys.sort_unstable();
+    for &(a, b) in &keys {
         push(&mut heap, &q, &ver, a, b);
         push(&mut heap, &q, &ver, b, a);
     }
@@ -408,6 +421,14 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
             if n1.len() < 1e-12 || n0.norm().dot(n1.norm()) < 0.3 {
                 ok = false;
                 break;
+            }
+            if strict {
+                let fnn = n1.norm();
+                let ti = &m.tris[t];
+                if (0..3).any(|k| ti.v[k].n.dot(fnn) < 0.55) || n0.norm().dot(fnn) < 0.82 {
+                    ok = false;
+                    break;
+                }
             }
         }
         if !ok {
@@ -444,6 +465,38 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
             push(&mut heap, &q, &ver, w, v);
         }
     }
+    // corners that moved onto another vertex take that vertex's normal, dirt and texture
+    // coordinate when they are close (so the exporter can share one vertex between them)
+    let mut home: Vec<Vec<crate::mesh::Vertex>> = vec![Vec::new(); nv];
+    for (ti, t) in m.tris.iter().enumerate() {
+        if !alive[ti] {
+            continue;
+        }
+        for k in 0..3 {
+            if tris[ti][k] == orig[ti][k] {
+                let h = &mut home[orig[ti][k]];
+                if !h.iter().any(|x: &crate::mesh::Vertex| x.n.dot(t.v[k].n) > 0.9999 && x.uv == t.v[k].uv) {
+                    h.push(t.v[k]);
+                }
+            }
+        }
+    }
+    // vertices whose corners all carry the same normal and texture coordinate (no seam, no crease)
+    let mut seamless = vec![true; nv];
+    let mut first: Vec<Option<crate::mesh::Vertex>> = vec![None; nv];
+    for (ti, t) in m.tris.iter().enumerate() {
+        for k in 0..3 {
+            let o = orig[ti][k];
+            match &first[o] {
+                None => first[o] = Some(t.v[k]),
+                Some(f) => {
+                    if f.n.dot(t.v[k].n) < 0.9999 || (f.uv[0] - t.v[k].uv[0]).abs() > 1e-6 || (f.uv[1] - t.v[k].uv[1]).abs() > 1e-6 {
+                        seamless[o] = false;
+                    }
+                }
+            }
+        }
+    }
     let mut out = Mesh::new();
     for (ti, t) in m.tris.iter().enumerate() {
         if !alive[ti] {
@@ -451,11 +504,200 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
         }
         let mut nt = t.clone();
         for k in 0..3 {
-            nt.v[k].p = pos[tris[ti][k]];
+            let (cur, o) = (tris[ti][k], orig[ti][k]);
+            nt.v[k].p = pos[cur];
+            if cur != o && seamless[o] && seamless[cur] && t.wrap == [0.0; 2] {
+                if let Some(h) = first[cur] {
+                    nt.v[k].n = h.n;
+                    nt.v[k].uv = h.uv;
+                    nt.v[k].ao = h.ao;
+                    continue;
+                }
+            }
+            if cur != o {
+                // texture coordinate where the new point lies in the original triangle's
+                // own mapping (exact for planar and box projection), so the pattern does not smear
+                let uv_ex = extrapolate_uv(t, pos[cur]).unwrap_or(t.v[k].uv);
+                nt.v[k].uv = uv_ex;
+                let v = nt.v[k];
+                if let Some(h) = home[cur].iter().max_by(|a, b| a.n.dot(v.n).partial_cmp(&b.n.dot(v.n)).unwrap_or(std::cmp::Ordering::Equal)) {
+                    if h.n.dot(v.n) > 0.85 {
+                        nt.v[k].n = h.n;
+                        nt.v[k].ao = h.ao;
+                        let du = ((h.uv[0] - uv_ex[0]).powi(2) + (h.uv[1] - uv_ex[1]).powi(2)).sqrt();
+                        if du < 3e-3 {
+                            nt.v[k].uv = h.uv;
+                        }
+                    }
+                }
+            }
         }
         if nt.area() > 1e-14 {
             out.tris.push(nt);
         }
     }
     out
+}
+
+/// Remove triangles that add no visible detail: flat areas keep few large triangles,
+/// curved areas keep what their curve needs. Each named part is simplified on its own
+/// and the surface moves at most about `factor` x 0.4 mm on a 30 cm part (factor 2 = default).
+/// Returns how many triangles were removed.
+pub fn compact(nodes: &mut [(String, Mesh)], factor: f64) -> usize {
+    if factor <= 0.0 {
+        return 0;
+    }
+    let before: usize = nodes.iter().map(|(_, m)| m.tris.len()).sum();
+    // small parts may move as much as a fraction of the whole model's size allows
+    let (mut lo, mut hi) = (v3(f64::INFINITY, f64::INFINITY, f64::INFINITY), v3(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for (_, m) in nodes.iter() {
+        if !m.tris.is_empty() {
+            let (a, b) = m.bounds();
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+    }
+    let model = if lo.x.is_finite() { (hi - lo).len() } else { 1.0 };
+    let floor = (0.00012 * model).clamp(0.00005, 0.0008);
+    crate::par::chunks(nodes, |_, ch| for (_, m) in ch.iter_mut() {
+        let mut parts: Vec<(u32, Mesh)> = Vec::new();
+        for t in m.tris.drain(..) {
+            match parts.iter_mut().find(|(p, _)| *p == t.part) {
+                Some((_, pm)) => pm.tris.push(t),
+                None => {
+                    let mut pm = Mesh::new();
+                    let id = t.part;
+                    pm.tris.push(t);
+                    parts.push((id, pm));
+                }
+            }
+        }
+        for (_, pm) in parts {
+            if pm.tris.len() < 24 {
+                m.tris.extend(pm.tris);
+                continue;
+            }
+            let (lo, hi) = pm.bounds();
+            let diag = (hi - lo).len();
+            let tol = factor * (0.0013 * diag).clamp(floor, 0.0016);
+            let s = simplify_with(&pm, 0.0, tol, true);
+            m.tris.extend(s.tris);
+        }
+    });
+    let after: usize = nodes.iter().map(|(_, m)| m.tris.len()).sum();
+    before.saturating_sub(after)
+}
+
+/// Texture coordinate of point `p` (projected onto the triangle's plane) under the
+/// triangle's own linear mapping.
+fn extrapolate_uv(t: &crate::mesh::Tri, p: V3) -> Option<[f64; 2]> {
+    let (a, b, c) = (t.v[0].p, t.v[1].p, t.v[2].p);
+    let (e1, e2, d) = (b - a, c - a, p - a);
+    let (d11, d12, d22) = (e1.dot(e1), e1.dot(e2), e2.dot(e2));
+    let den = d11 * d22 - d12 * d12;
+    if den.abs() < 1e-20 {
+        return None;
+    }
+    let (r1, r2) = (d.dot(e1), d.dot(e2));
+    let s = (d22 * r1 - d12 * r2) / den;
+    let w = (d11 * r2 - d12 * r1) / den;
+    let uv = |i: usize| t.v[0].uv[i] + s * (t.v[1].uv[i] - t.v[0].uv[i]) + w * (t.v[2].uv[i] - t.v[0].uv[i]);
+    Some([uv(0), uv(1)])
+}
+
+/// Find parts that are exact rotated / moved copies of an earlier part with the same name
+/// (made by array or radial). The exporter writes such a copy as a second node that uses
+/// the first part's mesh, so the file stores the shape once.
+/// Returns (copy part, source part, transform from source to copy).
+pub fn find_instances(nodes: &[(String, Mesh)], names: &[String]) -> Vec<(u32, u32, M4)> {
+    // triangles of every part, in order; a part used in two nodes is never shared
+    let mut parts: Vec<(u32, Vec<&Tri>)> = Vec::new();
+    let mut owner: HashMap<u32, usize> = HashMap::new();
+    let mut twice: std::collections::HashSet<u32> = Default::default();
+    for (ni, (_, m)) in nodes.iter().enumerate() {
+        for t in &m.tris {
+            match owner.get(&t.part) {
+                Some(&o) if o != ni => {
+                    twice.insert(t.part);
+                }
+                Some(_) => {}
+                None => {
+                    owner.insert(t.part, ni);
+                }
+            }
+            match parts.iter_mut().rev().find(|(p, _)| *p == t.part) {
+                Some((_, v)) => v.push(t),
+                None => parts.push((t.part, vec![t])),
+            }
+        }
+    }
+    parts.retain(|(p, ts)| *p != 0 && !twice.contains(p) && ts.len() >= 4);
+    let mut out = Vec::new();
+    let mut is_source: Vec<usize> = Vec::new();
+    for i in 0..parts.len() {
+        let (pid, ref ts) = parts[i];
+        let name = names.get(pid as usize).map(|s| s.as_str()).unwrap_or("");
+        let mut found = None;
+        for &s in &is_source {
+            let (sid, ref ss) = parts[s];
+            if names.get(sid as usize).map(|x| x.as_str()).unwrap_or("") != name || ss.len() != ts.len() {
+                continue;
+            }
+            if let Some(m) = rigid_match(ss, ts) {
+                found = Some((sid, m));
+                break;
+            }
+        }
+        match found {
+            Some((sid, m)) => out.push((pid, sid, m)),
+            None => is_source.push(i),
+        }
+    }
+    out
+}
+
+/// The rotation + translation that maps triangles `a` onto `b` exactly (same order,
+/// materials, texture coordinates), if there is one.
+fn rigid_match(a: &[&Tri], b: &[&Tri]) -> Option<M4> {
+    let pa: Vec<V3> = a.iter().flat_map(|t| t.v.iter().map(|v| v.p)).collect();
+    let pb: Vec<V3> = b.iter().flat_map(|t| t.v.iter().map(|v| v.p)).collect();
+    let p0 = pa[0];
+    let i1 = (0..pa.len()).max_by(|&x, &y| (pa[x] - p0).len().partial_cmp(&(pa[y] - p0).len()).unwrap())?;
+    let e1 = pa[i1] - p0;
+    let i2 = (0..pa.len()).max_by(|&x, &y| e1.cross(pa[x] - p0).len().partial_cmp(&e1.cross(pa[y] - p0).len()).unwrap())?;
+    let e2 = pa[i2] - p0;
+    let size = e1.len();
+    if size < 1e-6 || e1.cross(e2).len() < 1e-4 * size * size {
+        return None;
+    }
+    let frame = |o: V3, x: V3, y: V3| {
+        let z = x.cross(y);
+        M4 { m: [[x.x, y.x, z.x, o.x], [x.y, y.y, z.y, o.y], [x.z, y.z, z.z, o.z]] }
+    };
+    let fa = frame(p0, e1, e2);
+    let fb = frame(pb[0], pb[i1] - pb[0], pb[i2] - pb[0]);
+    let m = fb.mul(crate::sdf::inverse(&fa));
+    // must be a proper rotation (no mirror, no stretch)
+    let c = |j: usize| v3(m.m[0][j], m.m[1][j], m.m[2][j]);
+    for j in 0..3 {
+        if (c(j).len() - 1.0).abs() > 1e-6 || c(j).dot(c((j + 1) % 3)).abs() > 1e-6 {
+            return None;
+        }
+    }
+    if m.det3() < 0.0 {
+        return None;
+    }
+    let tol = 1e-6 * (1.0 + size);
+    for (ta, tb) in a.iter().zip(b.iter()) {
+        if ta.mat != tb.mat || ta.wrap != tb.wrap {
+            return None;
+        }
+        for k in 0..3 {
+            let (va, vb) = (&ta.v[k], &tb.v[k]);
+            if (m.point(va.p) - vb.p).len() > tol || (m.normal(va.n).norm() - vb.n).len() > 1e-4 || (va.uv[0] - vb.uv[0]).abs() > 1e-7 || (va.uv[1] - vb.uv[1]).abs() > 1e-7 {
+                return None;
+            }
+        }
+    }
+    Some(m)
 }
