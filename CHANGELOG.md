@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0 (2026-12-21)
+
+### Added
+- Picked edges: `.fillet(r, edges: ...)` rounds only the chosen edges and `.chamfer(c, edges: ...)`
+  cuts them flat at 45 degrees (`.bevel` is the same); every other edge stays sharp. `edges:` takes
+  `top bottom left right front back` (the edges of the face pointing that way, in world directions,
+  including the rims of holes cut into it), `x y z` (straight edges along that axis), `all`, or a
+  list such as `[top, y]`. Works on boxes, cylinders, cones, tubes, extrusions, gears and their cuts,
+  and calls can be chained (`.chamfer(1.5mm, edges: top).fillet(6mm, edges: y)`); a treatment of a
+  face's whole edge loop follows corners rounded before, and three rounded box edges meet in a ball.
+  Results are closed solids and export to STEP as exact faceted solids. `.chamfer(c)` without
+  `edges:` cuts every edge.
+- Sharp-edge meshing (dual contouring) for these parts: flat faces and unrounded edges come out
+  exact, and the cells only have to be fine enough for the rounds.
+- Example `edges.meshora`: sharp, all round, top only, chamfered, a plate with chamfered hole rims
+  and rounded corners, and a gear with chamfered teeth.
+
+### Fixed
+- A cut or blend given a material with `.mat()` now keeps it when it is filleted or blended again
+  (its pieces had no material of their own and came out plain grey).
+
 ## 0.6.0 (2026-12-21)
 
 ### Added

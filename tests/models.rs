@@ -344,3 +344,31 @@ fn step_has_exact_curved_surfaces() {
     }
     assert_eq!(s.matches("CYLINDRICAL_SURFACE(").count(), 1, "a cut cylinder stays faceted");
 }
+
+/// Vertices of the first exported part, straight from the script (no compacting).
+fn verts(src: &str) -> Vec<[f64; 3]> {
+    let s = meshora::lang::run(src).expect("script runs");
+    s.nodes[0].1.tris.iter().flat_map(|t| t.v.iter().map(|v| [v.p.x, v.p.y, v.p.z])).collect()
+}
+
+#[test]
+fn picked_edges_round_or_chamfer_and_the_rest_stay_sharp() {
+    // top edges rounded: the top face shrinks by r, the bottom keeps its sharp corners
+    let v = verts("a = box(40mm, 20mm, 30mm).fillet(4mm, edges: top)\nexport a");
+    let at = |y: f64| v.iter().filter(move |p| (p[1] - y).abs() < 1e-6);
+    assert!(at(0.01).all(|p| p[0].abs() <= 0.016 + 1e-4 && p[2].abs() <= 0.011 + 1e-4), "top face is inset");
+    assert!(at(-0.01).any(|p| (p[0].abs() - 0.02).abs() < 1e-5 && (p[2].abs() - 0.015).abs() < 1e-5), "bottom corner stays sharp");
+    // vertical edges only: the top face keeps its long straight edges
+    let v = verts("a = box(40mm, 20mm, 30mm).chamfer(3mm, edges: y)\nexport a");
+    assert!(v.iter().any(|p| (p[1] - 0.01).abs() < 1e-6 && (p[0].abs() - 0.02).abs() < 1e-5 && p[2].abs() < 0.0121), "chamfered corner");
+    assert!(!v.iter().any(|p| (p[0].abs() - 0.02).abs() < 1e-5 && (p[2].abs() - 0.015).abs() < 1e-5), "no sharp vertical corner left");
+    // closed solids, also with cuts, gears and chained calls
+    let j = ok("a = box(40mm, 20mm, 30mm).chamfer(2mm)\nb = (box(60mm, 8mm, 40mm) - cylinder(5mm, 20mm)).chamfer(1.5mm, edges: top).fillet(6mm, edges: y).move(0.08, 0, 0)\ng = gear(18, 2mm, 8mm, hole: 8mm).chamfer(0.6mm, edges: [top, bottom]).move(0, 0, 0.08)\nt = tube(15mm, 20mm, 5mm).fillet(2mm, edges: top).move(0.08, 0, 0.08)\nexport a, b, g, t");
+    assert_eq!(j["check"]["closed_parts"], 4, "{}", j["check"]);
+    // wrong name: the error lists the choices; nothing picked: a warning
+    assert!(err("a = box(1, 1, 1).fillet(2mm, edges: up_top)\nexport a").contains("top, bottom"));
+    let r = build("a = sphere(0.1).chamfer(1mm)\nexport a", BuildOpts::default());
+    assert!(r.ok && r.report.contains("no edges matched"), "{}", r.report);
+    // the old second value (detail) still works
+    ok("a = box(0.1, 0.1, 0.1).fillet(5mm, 2mm)\nexport a");
+}

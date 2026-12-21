@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "meshora"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64",
  "jpeg-decoder",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "meshora-python"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "meshora",
  "pyo3",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "meshora-wasm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "meshora",
  "wasm-bindgen",

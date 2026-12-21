@@ -1,0 +1,13 @@
+// Picked edges: .fillet(r, edges: ...) rounds only those edges, .chamfer(c, edges: ...) cuts
+// them flat at 45 degrees; every other edge stays sharp.
+steel = metal(#9aa4ad, rough: 0.35)
+brass = metal(#c9a227, rough: 0.3)
+sharp = box(40mm, 20mm, 30mm).mat(steel).move(-75mm, 10mm, 0)
+all_round = box(40mm, 20mm, 30mm).mat(steel).fillet(4mm).move(-25mm, 10mm, 0)
+top_only = box(40mm, 20mm, 30mm).mat(steel).fillet(4mm, edges: top).move(25mm, 10mm, 0)
+chamfered = box(40mm, 20mm, 30mm).mat(steel).chamfer(3mm).move(75mm, 10mm, 0)
+// a plate: top edges and hole rims chamfered, vertical corners rounded
+plate = (box(60mm, 8mm, 40mm) - cylinder(5mm, 20mm).move(-15mm, 0, 0) - cylinder(5mm, 20mm).move(15mm, 0, 0))
+  .mat(steel).chamfer(1.5mm, edges: top).fillet(6mm, edges: y).move(-35mm, 4mm, 50mm)
+wheel = gear(18, 2mm, 8mm, hole: 8mm).mat(brass).chamfer(0.6mm, edges: [top, bottom]).move(35mm, 4mm, 50mm)
+export sharp, all_round, top_only, chamfered, plate, wheel

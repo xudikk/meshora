@@ -42,7 +42,9 @@ and error messages that point to the line and suggest the fix (`unknown method '
   `+`, `-` or `&`. A 12-bag sandbag wall: 17 lines -> 9 lines, half the characters.
 - **Mechanical parts:** involute `gear(teeth, m, thick, hole:, helix:)` (spur and helical),
   ISO metric `thread`, `bolt(8mm, 30mm, head: hex|socket)`, `nut(8mm, clear: 0.2mm)` and `washer`,
-  plus `.fillet(r)` that rounds every edge of shapes, cuts and gears (hole rims, slot corners).
+  plus `.fillet(r)` that rounds every edge of shapes, cuts and gears (hole rims, slot corners),
+  and `.fillet(r, edges: top)` / `.chamfer(c, edges: [top, y])` for chosen edges only (the rest
+  stay sharp).
   All of them are closed solids, ready for a slicer; `--step` writes cylinders, cones, spheres and
   tori as true curved CAD surfaces.
 - **Self-check:** every build reports parts that float (with the move that makes them touch),
@@ -199,7 +201,7 @@ JPEG encoding uses the `jpeg-encoder` crate, which is based in part on the work 
 
 ## Status
 
-Version 0.6, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
+Version 0.7, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
 wrapped UVs; flat parts use world-scale box projection. Known limits: `.fillet()` works on basic shapes, their
 cuts and gears, not on bent, swept or text shapes (use `round:` there or `.subdivide()`), heavy booleans
 with large spheres take close to a second. Planned: KTX2 textures, a WASM build.

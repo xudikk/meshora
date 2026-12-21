@@ -26,6 +26,265 @@ pub enum Shape {
     Lathe { poly: Vec<[f64; 2]> },
     /// an earlier blend, so blends can be placed and blended again
     Blend(Arc<Field>),
+    /// `base` with some of its edges rounded or chamfered (see EdgeOp)
+    Edged { base: Arc<Shape>, op: Arc<EdgeOp> },
+}
+
+/// Which edges `.fillet(r, edges: ...)` / `.chamfer(c, edges: ...)` touch, in world directions.
+#[derive(Debug, Clone, Copy)]
+pub enum Pick {
+    /// edges of flat faces whose outside points this way (top = +Y)
+    Face(V3),
+    /// straight edges running along this axis
+    Along(V3),
+}
+
+/// Rounds (or chamfers) chosen edges of the shape it wraps. Works on the flat faces of
+/// boxes, cylinders, tubes and extrusions, and on the rims that cuts leave behind.
+#[derive(Debug, Clone)]
+pub struct EdgeOp {
+    /// empty = every edge
+    pub picks: Vec<Pick>,
+    /// size in shape units
+    pub r: f64,
+    pub chamfer: bool,
+    /// shape -> world (for matching picks)
+    pub to_world: M4,
+    /// weights of the fixed edges of the core shape (box: 12, cylinder/tube: top, bottom)
+    wts: Vec<f64>,
+    /// fast lookup for long extrusion outlines
+    index: Option<Arc<PolyIndex>>,
+    /// box faces whose whole edge loop is treated (done along the face's outline, so the
+    /// treatment follows corners rounded earlier)
+    loops: [bool; 6],
+    /// box edges: largest treatment so far (this one and earlier ones): size, chamfer
+    corner: [Option<(f64, bool)>; 12],
+}
+
+fn box_edge(i: usize, j: usize) -> usize {
+    let (a, b) = (i.min(j), i.max(j));
+    BOX_EDGES.iter().position(|&x| x == (a, b)).unwrap_or(0)
+}
+
+const FACE_N: [V3; 6] = [V3 { x: 1., y: 0., z: 0. }, V3 { x: -1., y: 0., z: 0. }, V3 { x: 0., y: 1., z: 0. }, V3 { x: 0., y: -1., z: 0. }, V3 { x: 0., y: 0., z: 1. }, V3 { x: 0., y: 0., z: -1. }];
+const BOX_EDGES: [(usize, usize); 12] = [(0, 2), (0, 3), (0, 4), (0, 5), (1, 2), (1, 3), (1, 4), (1, 5), (2, 4), (2, 5), (3, 4), (3, 5)];
+
+fn grad_of(f: impl Fn(V3) -> f64, p: V3, e: f64) -> V3 {
+    v3(f(p + v3(e, 0., 0.)) - f(p - v3(e, 0., 0.)), f(p + v3(0., e, 0.)) - f(p - v3(0., e, 0.)), f(p + v3(0., 0., e)) - f(p - v3(0., 0., e))) / (2.0 * e)
+}
+
+impl EdgeOp {
+    pub fn new(picks: Vec<Pick>, r: f64, chamfer: bool, to_world: M4, base: &Shape) -> EdgeOp {
+        let core = base.core();
+        let index = match core {
+            Shape::Extrude { poly, .. } if poly.len() > 48 => Some(Arc::new(PolyIndex::new(poly))),
+            _ => None,
+        };
+        let mut op = EdgeOp { picks, r, chamfer, to_world, wts: Vec::new(), index, loops: [false; 6], corner: [None; 12] };
+        let up = v3(0., 1., 0.);
+        let side = v3(1., 0., 0.);
+        op.wts = match core {
+            Shape::Box { .. } => BOX_EDGES.iter().map(|&(i, j)| op.weight(FACE_N[i], true, FACE_N[j], true)).collect(),
+            Shape::Cyl { .. } | Shape::Tube { .. } => vec![op.weight(side, false, up, true), op.weight(side, false, -up, true)],
+            _ => Vec::new(),
+        };
+        if let Shape::Box { .. } = core {
+            for f in 0..6 {
+                op.loops[f] = BOX_EDGES.iter().enumerate().filter(|(_, e)| e.0 == f || e.1 == f).all(|(k, _)| op.wts[k] >= 0.99);
+            }
+            let mut put = |k: usize, t: (f64, bool)| {
+                if op.corner[k].map(|c| t.0 > c.0).unwrap_or(true) {
+                    op.corner[k] = Some(t);
+                }
+            };
+            for k in 0..12 {
+                if op.wts[k] >= 0.5 {
+                    put(k, (r, chamfer));
+                }
+            }
+            let mut s = base;
+            while let Shape::Edged { base: b, op: prev } = s {
+                for k in 0..12 {
+                    if prev.wts.get(k).copied().unwrap_or(0.0) >= 0.5 {
+                        put(k, (prev.r, prev.chamfer));
+                    }
+                }
+                s = b;
+            }
+        }
+        op
+    }
+    /// Signed distance to the box's cross-section across axis `ax`, with its corners
+    /// (the box edges along `ax`) rounded or chamfered as treated so far.
+    fn section(&self, h: V3, p: V3, ax: usize) -> f64 {
+        let (a1, a2) = ((ax + 1) % 3, (ax + 2) % 3);
+        let (u, v) = (p.get(a1), p.get(a2));
+        let (bu, bv) = (h.get(a1), h.get(a2));
+        let k = box_edge(2 * a1 + (u < 0.0) as usize, 2 * a2 + (v < 0.0) as usize);
+        let (qx, qy) = (u.abs() - bu, v.abs() - bv);
+        match self.corner[k] {
+            Some((c, true)) => qx.max(qy).max((qx + qy + c) * std::f64::consts::FRAC_1_SQRT_2),
+            Some((rc, false)) => {
+                let rc = rc.min(bu).min(bv);
+                let (x, y) = (qx + rc, qy + rc);
+                len2(x.max(0.0), y.max(0.0)) + x.max(y).min(0.0) - rc
+            }
+            None => len2(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0),
+        }
+    }
+    /// How many fixed edges were picked (None: depends on cuts or the outline).
+    pub fn picked(&self, core: &Shape) -> Option<usize> {
+        match core {
+            Shape::Box { .. } | Shape::Cyl { .. } | Shape::Tube { .. } => Some(self.wts.iter().filter(|w| **w > 0.5).count()),
+            _ => None,
+        }
+    }
+    /// 0..1: is the edge between faces with local normals n1, n2 picked? `flat`: whether
+    /// that face may be picked by its direction.
+    fn weight(&self, n1: V3, flat1: bool, n2: V3, flat2: bool) -> f64 {
+        if self.picks.is_empty() {
+            return 1.0;
+        }
+        let w1 = self.to_world.normal(n1);
+        let w2 = self.to_world.normal(n2);
+        let t = w1.cross(w2);
+        let mut w: f64 = 0.0;
+        for pk in &self.picks {
+            match *pk {
+                Pick::Face(v) => {
+                    if flat1 {
+                        w = w.max(smoothstep(0.85, 0.95, w1.dot(v)));
+                    }
+                    if flat2 {
+                        w = w.max(smoothstep(0.85, 0.95, w2.dot(v)));
+                    }
+                }
+                Pick::Along(v) => {
+                    if t.len() > 1e-6 {
+                        w = w.max(smoothstep(0.85, 0.95, t.norm().dot(v).abs()));
+                    }
+                }
+            }
+        }
+        w
+    }
+    /// The intersection of two faces with their edge rounded/chamfered, mixed in by w.
+    #[inline]
+    fn join(&self, a: f64, b: f64, w: f64) -> f64 {
+        let m = a.max(b);
+        if w <= 0.0 {
+            return m;
+        }
+        let r = self.r;
+        let e = if self.chamfer {
+            m.max((a + b + r) * std::f64::consts::FRAC_1_SQRT_2)
+        } else {
+            let (x, y) = (a + r, b + r);
+            len2(x.max(0.0), y.max(0.0)) + x.max(y).min(0.0) - r
+        };
+        m + (e - m) * w
+    }
+    /// Distance of `base` with this treatment.
+    fn apply(&self, base: &Shape, p: V3) -> f64 {
+        let r = self.r;
+        let core = base.core();
+        // an extrusion right under the treatment: one pass over the outline gives both
+        let mut ext = None;
+        let d0 = match base {
+            Shape::Extrude { poly, hd, round } => {
+                let (side, g) = match &self.index {
+                    Some(ix) => ix.query(p.x, p.y),
+                    None => poly_dist_n(poly, p.x, p.y),
+                };
+                ext = Some((side, g));
+                let d2 = side + round;
+                let wz = p.z.abs() - (hd - round);
+                len2(d2.max(0.0), wz.max(0.0)) + d2.max(wz).min(0.0) - round
+            }
+            _ => base.dist(p),
+        };
+        // the treatment only changes the surface within r of an edge
+        if d0 < -r || d0 > 2.0 * r {
+            return d0;
+        }
+        let mut d = d0;
+        match core {
+            Shape::Box { h, .. } => {
+                let f = [p.x - h.x, -p.x - h.x, p.y - h.y, -p.y - h.y, p.z - h.z, -p.z - h.z];
+                // a face with its whole edge loop picked: treat along its outline
+                for (i, &fi) in f.iter().enumerate() {
+                    if self.loops[i] && fi > -r {
+                        let s = self.section(*h, p, i / 2);
+                        if s > -r {
+                            d = d.max(self.join(fi, s, 1.0));
+                        }
+                    }
+                }
+                for (k, &(i, j)) in BOX_EDGES.iter().enumerate() {
+                    if self.wts[k] > 0.0 && !self.loops[i] && !self.loops[j] && f[i] > -r && f[j] > -r {
+                        d = d.max(self.join(f[i], f[j], self.wts[k]));
+                    }
+                }
+            }
+            Shape::Cyl { r1, r2, hh, .. } => {
+                let q = len2(p.x, p.z);
+                let rr = r1 + (r2 - r1) * ((p.y + hh) / (2.0 * hh)).clamp(0.0, 1.0);
+                let side = (q - rr) * (2.0 * hh) / len2(2.0 * hh, r1 - r2);
+                if side > -r {
+                    d = d.max(self.join(side, p.y - hh, self.wts[0])).max(self.join(side, -p.y - hh, self.wts[1]));
+                }
+            }
+            Shape::Tube { r: ro, hh, t } => {
+                let q = len2(p.x, p.z);
+                for side in [q - ro, (ro - t) - q] {
+                    if side > -r {
+                        d = d.max(self.join(side, p.y - hh, self.wts[0])).max(self.join(side, -p.y - hh, self.wts[1]));
+                    }
+                }
+            }
+            Shape::Extrude { poly, hd, .. } => {
+                let (side, g) = ext.unwrap_or_else(|| match &self.index {
+                    Some(ix) => ix.query(p.x, p.y),
+                    None => poly_dist_n(poly, p.x, p.y),
+                });
+                let (front, back) = (p.z - hd, -p.z - hd);
+                if side > -r && (front > -r || back > -r) {
+                    let ns = v3(g[0], g[1], 0.0);
+                    if front > -r {
+                        d = d.max(self.join(side, front, self.weight(ns, true, v3(0., 0., 1.), true)));
+                    }
+                    if back > -r {
+                        d = d.max(self.join(side, back, self.weight(ns, true, v3(0., 0., -1.), true)));
+                    }
+                }
+            }
+            Shape::Blend(f) if !f.cut.is_empty() => {
+                // rims left by cuts: the body's face and the cut's wall meet there
+                let mut acc = f.union_dist(p);
+                for (c, b) in f.cut.iter().zip(&f.cut_boxes) {
+                    if box_dist(p, b) * c.aniso > -acc + f.kc.max(r) {
+                        continue;
+                    }
+                    let ci = c.dist(p);
+                    let plain = -smin(-acc, ci, f.kc);
+                    if acc > -r && -ci > -r {
+                        let e = (r * 0.05).max(1e-7);
+                        let na = grad_of(|q| f.union_dist(q), p, e);
+                        let nc = -grad_of(|q| c.dist(q), p, e);
+                        if na.len() > 1e-9 && nc.len() > 1e-9 {
+                            let w = self.weight(na.norm(), true, nc.norm(), false);
+                            acc = plain.max(self.join(acc, -ci, w));
+                            continue;
+                        }
+                    }
+                    acc = plain;
+                }
+                d = d.max(acc);
+            }
+            _ => {}
+        }
+        d
+    }
 }
 
 /// A shape placed in the world: `inv` maps world to shape coordinates, `k` turns a shape
@@ -145,6 +404,130 @@ pub fn poly_dist(p: &[[f64; 2]], x: f64, y: f64) -> f64 {
     s * d.sqrt()
 }
 
+/// Signed distance to a closed polygon and its 2D gradient (one pass).
+fn poly_dist_n(p: &[[f64; 2]], x: f64, y: f64) -> (f64, [f64; 2]) {
+    let n = p.len();
+    let mut d = f64::INFINITY;
+    let mut g = [1.0, 0.0];
+    let mut s = 1.0;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (vi, vj) = (p[i], p[j]);
+        let (ex, ey) = (vj[0] - vi[0], vj[1] - vi[1]);
+        let (wx, wy) = (x - vi[0], y - vi[1]);
+        let ee = ex * ex + ey * ey;
+        let t = if ee > 0.0 { ((wx * ex + wy * ey) / ee).clamp(0.0, 1.0) } else { 0.0 };
+        let (bx, by) = (wx - ex * t, wy - ey * t);
+        let dd = bx * bx + by * by;
+        if dd < d {
+            d = dd;
+            g = [bx, by];
+        }
+        let c1 = y >= vi[1];
+        let c2 = y < vj[1];
+        let c3 = ex * wy > ey * wx;
+        if (c1 && c2 && c3) || (!c1 && !c2 && !c3) {
+            s = -s;
+        }
+        j = i;
+    }
+    let l = d.sqrt();
+    if l > 1e-15 {
+        g = [g[0] / l * s, g[1] / l * s];
+    }
+    (s * l, g)
+}
+
+/// Long outlines (gears) split into runs of edges with boxes, so the nearest edge is
+/// found without visiting every edge. Inside/outside comes from the nearest edge.
+#[derive(Debug, Clone)]
+pub struct PolyIndex {
+    pts: Vec<[f64; 2]>,
+    chunks: Vec<([f64; 2], [f64; 2], usize, usize)>,
+    /// +1 when the outline runs counter-clockwise
+    turn: f64,
+}
+
+impl PolyIndex {
+    pub fn new(p: &[[f64; 2]]) -> PolyIndex {
+        let n = p.len();
+        let mut area = 0.0;
+        for i in 0..n {
+            let (a, b) = (p[i], p[(i + 1) % n]);
+            area += a[0] * b[1] - b[0] * a[1];
+        }
+        let mut chunks = Vec::new();
+        let mut s = 0;
+        while s < n {
+            let e = (s + 8).min(n);
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for k in s..=e {
+                let q = p[k % n];
+                for c in 0..2 {
+                    lo[c] = lo[c].min(q[c]);
+                    hi[c] = hi[c].max(q[c]);
+                }
+            }
+            chunks.push((lo, hi, s, e));
+            s = e;
+        }
+        PolyIndex { pts: p.to_vec(), chunks, turn: if area >= 0.0 { 1.0 } else { -1.0 } }
+    }
+    /// signed distance (negative inside) and its gradient
+    pub fn query(&self, x: f64, y: f64) -> (f64, [f64; 2]) {
+        let n = self.pts.len();
+        let bd = |c: &([f64; 2], [f64; 2], usize, usize)| {
+            let dx = (c.0[0] - x).max(x - c.1[0]).max(0.0);
+            let dy = (c.0[1] - y).max(y - c.1[1]).max(0.0);
+            dx * dx + dy * dy
+        };
+        let mut best = (f64::INFINITY, 0usize, 0.0f64, [0.0f64; 2]);
+        let run = |ci: usize, best: &mut (f64, usize, f64, [f64; 2])| {
+            let (_, _, s, e) = self.chunks[ci];
+            for k in s..e {
+                let (a, b) = (self.pts[k], self.pts[(k + 1) % n]);
+                let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
+                let (wx, wy) = (x - a[0], y - a[1]);
+                let ee = ex * ex + ey * ey;
+                let t = if ee > 0.0 { ((wx * ex + wy * ey) / ee).clamp(0.0, 1.0) } else { 0.0 };
+                let (bx, by) = (wx - ex * t, wy - ey * t);
+                let dd = bx * bx + by * by;
+                if dd < best.0 {
+                    *best = (dd, k, t, [bx, by]);
+                }
+            }
+        };
+        let first = (0..self.chunks.len()).min_by(|&i, &j| bd(&self.chunks[i]).partial_cmp(&bd(&self.chunks[j])).unwrap()).unwrap_or(0);
+        run(first, &mut best);
+        for ci in 0..self.chunks.len() {
+            if ci != first && bd(&self.chunks[ci]) < best.0 {
+                run(ci, &mut best);
+            }
+        }
+        let (dd, k, t, w) = best;
+        // outward normal of an edge (right side for a counter-clockwise outline)
+        let out = |k: usize| {
+            let (a, b) = (self.pts[k % n], self.pts[(k + 1) % n]);
+            let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
+            let l = (ex * ex + ey * ey).sqrt().max(1e-300);
+            [ey / l * self.turn, -ex / l * self.turn]
+        };
+        let nrm = if t <= 0.0 {
+            let (p0, p1) = (out(k + n - 1), out(k));
+            [p0[0] + p1[0], p0[1] + p1[1]]
+        } else if t >= 1.0 {
+            let (p0, p1) = (out(k), out(k + 1));
+            [p0[0] + p1[0], p0[1] + p1[1]]
+        } else {
+            out(k)
+        };
+        let sign = if w[0] * nrm[0] + w[1] * nrm[1] < 0.0 { -1.0 } else { 1.0 };
+        let l = dd.sqrt();
+        let g = if l > 1e-15 { [w[0] / l * sign, w[1] / l * sign] } else { let m = (nrm[0] * nrm[0] + nrm[1] * nrm[1]).sqrt().max(1e-300); [nrm[0] / m, nrm[1] / m] };
+        (sign * l, g)
+    }
+}
+
 impl Shape {
     pub fn dist(&self, p: V3) -> f64 {
         match self {
@@ -201,6 +584,21 @@ impl Shape {
             }
             Shape::Lathe { poly } => poly_dist(poly, len2(p.x, p.z), p.y),
             Shape::Blend(f) => f.dist(p),
+            Shape::Edged { base, op } => op.apply(base, p),
+        }
+    }
+    /// The shape under any edge treatments.
+    pub fn core(&self) -> &Shape {
+        match self {
+            Shape::Edged { base, .. } => base.core(),
+            s => s,
+        }
+    }
+    /// The blend field inside (also under edge treatments).
+    pub fn field(&self) -> Option<&Arc<Field>> {
+        match self.core() {
+            Shape::Blend(f) => Some(f),
+            _ => None,
         }
     }
     pub fn bounds(&self) -> (V3, V3) {
@@ -232,6 +630,7 @@ impl Shape {
                 (v3(-rmax, ylo, -rmax), v3(rmax, yhi, rmax))
             }
             Shape::Blend(f) => f.bounds(),
+            Shape::Edged { base, .. } => base.bounds(),
         }
     }
 }
@@ -249,22 +648,27 @@ pub fn smin(a: f64, b: f64, k: f64) -> f64 {
 impl Piece {
     /// nearest distance per material at world point p, looking inside nested blends
     pub fn per_material(&self, p: V3, k: f64, out: &mut Vec<(Option<usize>, f64)>) {
-        if let Shape::Blend(f) = &*self.shape {
+        self.per_material_in(p, k, out, None)
+    }
+    /// `outer`: material of the blend or cut this piece sits in (used when it has none)
+    fn per_material_in(&self, p: V3, k: f64, out: &mut Vec<(Option<usize>, f64)>, outer: Option<usize>) {
+        let mat = self.mat.or(outer);
+        if let Some(f) = self.shape.field() {
             let q = self.inv.point(p);
             for ip in &f.add {
-                ip.per_material(q, k * self.k, out);
+                ip.per_material_in(q, k * self.k, out, mat);
             }
             return;
         }
         let d = self.dist(p) * k;
-        match out.iter_mut().find(|x| x.0 == self.mat) {
+        match out.iter_mut().find(|x| x.0 == mat) {
             Some(x) => x.1 = x.1.min(d),
-            None => out.push((self.mat, d)),
+            None => out.push((mat, d)),
         }
     }
     /// material at world point p (looks inside nested blends)
     pub fn material_at(&self, p: V3) -> Option<usize> {
-        if let Shape::Blend(f) = &*self.shape {
+        if let Some(f) = self.shape.field() {
             if let Some(m) = f.material(self.inv.point(p)) {
                 return Some(m);
             }
@@ -300,7 +704,8 @@ impl Field {
         let cut_boxes = cut.iter().map(|p| p.bounds()).collect();
         Field { add, cut, boxes, cut_boxes, k, kc }
     }
-    pub fn dist(&self, p: V3) -> f64 {
+    /// The soft union of the added pieces (before cuts).
+    pub fn union_dist(&self, p: V3) -> f64 {
         let mut d = f64::INFINITY;
         for (pc, b) in self.add.iter().zip(&self.boxes) {
             // a piece further away than the blend reach cannot change the result
@@ -309,6 +714,10 @@ impl Field {
             }
             d = smin(d, pc.dist(p), self.k);
         }
+        d
+    }
+    pub fn dist(&self, p: V3) -> f64 {
+        let mut d = self.union_dist(p);
         for (pc, b) in self.cut.iter().zip(&self.cut_boxes) {
             if box_dist(p, b) * pc.aniso > -d + self.kc {
                 continue;
@@ -352,9 +761,88 @@ const B: usize = 8; // cells per block side
 
 /// Turn the field into a closed triangle mesh with cells of size `h`.
 pub fn mesh(f: &Field, h: f64, grain: usize) -> Mesh {
+    let _ = grain;
+    mesh_with(f, h, false)
+}
+
+/// Like `mesh`, but vertices sit on sharp edges and corners (dual contouring), so edges
+/// that were not rounded stay crisp.
+pub fn mesh_sharp(f: &Field, h: f64) -> Mesh {
+    mesh_with(f, h, true)
+}
+
+/// Eigen pairs of a symmetric 3x3 matrix (Jacobi).
+fn sym_eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut v = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    for _ in 0..12 {
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-14 {
+                continue;
+            }
+            let th = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = th.signum() / (th.abs() + (th * th + 1.0).sqrt());
+            let t = if th == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for k in 0..3 {
+                let (akp, akq) = (a[k][p], a[k][q]);
+                a[k][p] = c * akp - s * akq;
+                a[k][q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for k in 0..3 {
+                let (vkp, vkq) = (v[k][p], v[k][q]);
+                v[k][p] = c * vkp - s * vkq;
+                v[k][q] = s * vkp + c * vkq;
+            }
+        }
+    }
+    ([a[0][0], a[1][1], a[2][2]], v)
+}
+
+/// Point closest to all planes (x_i, n_i), measured from their mean; flat directions
+/// are dropped so smooth areas stay at the mean. Returns the point and how many
+/// directions were kept (1 = smooth, 2 = edge, 3 = corner).
+fn qef(pts: &[(V3, V3)]) -> (V3, usize) {
+    let c = pts.iter().fold(V3::ZERO, |a, x| a + x.0) / pts.len() as f64;
+    let mut ata = [[0.0; 3]; 3];
+    let mut atb = [0.0; 3];
+    for (x, n) in pts {
+        let nn = [n.x, n.y, n.z];
+        let b = n.dot(*x - c);
+        for i in 0..3 {
+            for j in 0..3 {
+                ata[i][j] += nn[i] * nn[j];
+            }
+            atb[i] += nn[i] * b;
+        }
+    }
+    let (l, v) = sym_eigen(ata);
+    let lmax = l.iter().fold(0.0f64, |m, x| m.max(*x));
+    let mut y = V3::ZERO;
+    let mut rank = 0;
+    for i in 0..3 {
+        if l[i] > 0.1 * lmax && l[i] > 1e-12 {
+            let e = v3(v[0][i], v[1][i], v[2][i]);
+            let k = (e.x * atb[0] + e.y * atb[1] + e.z * atb[2]) / l[i];
+            y = y + e * k;
+            rank += 1;
+        }
+    }
+    (c + y, rank)
+}
+
+fn mesh_with(f: &Field, h: f64, sharp: bool) -> Mesh {
     let (lo, hi) = f.bounds();
     let pad = f.k + 2.0 * h;
-    let lo = lo - v3(pad, pad, pad);
+    // sharp mode: shift the grid off round numbers, so flat faces and edges at even sizes
+    // never sit exactly on grid planes (that makes zig-zag edges)
+    let shift = if sharp { v3(0.318, 0.272, 0.141) * h } else { V3::ZERO };
+    let lo = lo - v3(pad, pad, pad) - shift;
     let hi = hi + v3(pad, pad, pad);
     let n = [((hi.x - lo.x) / h).ceil() as i64 + 1, ((hi.y - lo.y) / h).ceil() as i64 + 1, ((hi.z - lo.z) / h).ceil() as i64 + 1];
     let nb = [(n[0] as usize).div_ceil(B), (n[1] as usize).div_ceil(B), (n[2] as usize).div_ceil(B)];
@@ -426,10 +914,62 @@ pub fn mesh(f: &Field, h: f64, grain: usize) -> Mesh {
                                 cnt += 1.0;
                             }
                         }
+                        let c0 = corner(g[0], g[1], g[2]);
+                        if cnt > 0.0 && sharp {
+                            // dual contouring: exact crossings and their normals
+                            let mut pts: Vec<(V3, V3)> = Vec::new();
+                            for (a, bb) in E {
+                                let (da, db) = (cd(a), cd(bb));
+                                if (da < 0.0) != (db < 0.0) {
+                                    let (pa, pb) = (c0 + cp(a) * h, c0 + cp(bb) * h);
+                                    let (mut t0, mut t1, mut d0, mut d1) = (0.0, 1.0, da, db);
+                                    let mut t = d0 / (d0 - d1);
+                                    for _ in 0..2 {
+                                        let dm = f.dist(pa.lerp(pb, t));
+                                        if (dm < 0.0) == (d0 < 0.0) {
+                                            t0 = t;
+                                            d0 = dm;
+                                        } else {
+                                            t1 = t;
+                                            d1 = dm;
+                                        }
+                                        t = if (d0 - d1).abs() > 1e-300 { t0 + (t1 - t0) * d0 / (d0 - d1) } else { (t0 + t1) * 0.5 };
+                                    }
+                                    let x = pa.lerp(pb, t);
+                                    let e = h * 0.02;
+                                    let d0 = f.dist(x);
+                                    let n = v3(f.dist(x + v3(e, 0., 0.)) - d0, f.dist(x + v3(0., e, 0.)) - d0, f.dist(x + v3(0., 0., e)) - d0);
+                                    if n.len() > 1e-12 {
+                                        pts.push((x, n.norm()));
+                                    }
+                                }
+                            }
+                            if !pts.is_empty() {
+                                let (q, rank) = qef(&pts);
+                                if rank >= 2 {
+                                    // stay in the own cell, so neighbouring faces cannot fold over
+                                    let mut q = q.max(c0).min(c0 + v3(h, h, h));
+                                    // a clamped point may be off the surface: pull it back on
+                                    for _ in 0..2 {
+                                        let d = f.dist(q);
+                                        if d.abs() < h * 0.01 {
+                                            break;
+                                        }
+                                        let gr = f.grad(q, h * 0.02);
+                                        let l2 = gr.dot(gr);
+                                        if l2 < 1e-20 {
+                                            break;
+                                        }
+                                        q = (q - gr * (d / l2)).max(c0 - v3(h, h, h) * 0.25).min(c0 + v3(h, h, h) * 1.25);
+                                    }
+                                    out.verts.push((g, q));
+                                    continue;
+                                }
+                            }
+                        }
                         if cnt > 0.0 {
-                            let mut p = corner(g[0], g[1], g[2]) + (acc / cnt) * h;
+                            let mut p = c0 + (acc / cnt) * h;
                             // project onto the surface (two Newton steps, kept inside the cell)
-                            let c0 = corner(g[0], g[1], g[2]);
                             for _ in 0..2 {
                                 let d = f.dist(p);
                                 let gr = f.grad(p, h * 0.05);
@@ -483,7 +1023,31 @@ pub fn mesh(f: &Field, h: f64, grain: usize) -> Mesh {
         let (a, b, c, d) = (pos[q[0]], pos[q[1]], pos[q[2]], pos[q[3]]);
         // split along the shorter diagonal
         let vx = |p: V3| Vertex::new(p, V3::ZERO);
-        if (a - c).len() <= (b - d).len() {
+        let first = if sharp {
+            // split so that each triangle lies on one face (not across a sharp edge)
+            let flat = {
+                let (n1, n2) = ((b - a).cross(c - a), (c - a).cross(d - a));
+                n1.len() > 1e-30 && n2.len() > 1e-30 && n1.norm().dot(n2.norm()) > 0.9995
+            };
+            let err = |p0: V3, p1: V3, p2: V3| -> f64 {
+                let fnn = (p1 - p0).cross(p2 - p0);
+                let g = f.grad((p0 + p1 + p2) / 3.0, h * 0.05);
+                if fnn.len() < 1e-30 || g.len() < 1e-12 {
+                    return 0.5;
+                }
+                1.0 - fnn.norm().dot(g.norm())
+            };
+            if flat {
+                (a - c).len() <= (b - d).len()
+            } else {
+            let ea = err(a, b, c).max(err(a, c, d));
+            let eb = err(a, b, d).max(err(b, c, d));
+            if (ea - eb).abs() > 1e-3 { ea < eb } else { (a - c).len() <= (b - d).len() }
+            }
+        } else {
+            (a - c).len() <= (b - d).len()
+        };
+        if first {
             m.push(vx(a), vx(b), vx(c));
             m.push(vx(a), vx(c), vx(d));
         } else {
@@ -491,7 +1055,6 @@ pub fn mesh(f: &Field, h: f64, grain: usize) -> Mesh {
             m.push(vx(b), vx(c), vx(d));
         }
     }
-    let _ = grain;
     m
 }
 
@@ -508,7 +1071,7 @@ pub fn paint(f: &Field, m: &mut Mesh) {
         out
     };
     let best = |v: &[(Option<usize>, f64)]| v.iter().fold((None, f64::INFINITY), |b, x| if x.1 < b.1 { (x.0, x.1) } else { b }).0;
-    let one_mat = f.add.iter().all(|p| p.mat == f.add[0].mat && !matches!(&*p.shape, Shape::Blend(_)));
+    let one_mat = f.add.iter().all(|p| p.mat == f.add[0].mat && p.shape.field().is_none());
     let mut tris = std::mem::take(&mut m.tris);
     let mut parts: Vec<Vec<Tri>> = Vec::new();
     {
@@ -578,6 +1141,41 @@ pub fn paint(f: &Field, m: &mut Mesh) {
         tris.extend(p);
     }
     m.tris = tris.into_iter().filter(|t| t.area() > 1e-14).collect();
+}
+
+/// Normals for a mesh with sharp edges: from the field a little inside each triangle,
+/// or the flat face normal where the field turns sharply (so edges shade crisp).
+pub fn finish_sharp(f: &Field, m: &mut Mesh, h: f64, grain: usize) {
+    crate::par::chunks(&mut m.tris, |_, ch| {
+        for t in ch.iter_mut() {
+            let fnn = t.face_normal();
+            let c = (t.v[0].p + t.v[1].p + t.v[2].p) / 3.0;
+            let ps = [t.v[0].p, t.v[1].p, t.v[2].p];
+            for v in t.v.iter_mut() {
+                // normal just inside the triangle (on a sharp edge that is this face's side),
+                // or the flat face where the field turns away
+                let to_c = c - v.p;
+                let l = to_c.len();
+                let q = if l > 1e-12 { v.p + to_c * ((h * 0.1).min(l * 0.3) / l) } else { v.p };
+                // keep the difference step inside the triangle (thin triangles run along edges)
+                let mut inset = f64::INFINITY;
+                for k in 0..3 {
+                    let (a, b) = (ps[k], ps[(k + 1) % 3]);
+                    let e = b - a;
+                    if e.len() > 1e-15 {
+                        inset = inset.min((q - a).cross(e).len() / e.len());
+                    }
+                }
+                let n = f.grad(q, (inset * 0.3).min(h * 0.02).max(1e-8));
+                let mut n = if n.len() > 1e-12 { n.norm() } else { fnn };
+                if n.dot(fnn) < 0.75 {
+                    n = fnn;
+                }
+                v.n = n;
+                v.uv = box_uv(v.p, n, grain);
+            }
+        }
+    });
 }
 
 /// Exact normals from the field and box UVs.

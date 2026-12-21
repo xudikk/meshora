@@ -727,7 +727,8 @@ pub const METHODS: &[(&str, &str)] = &[
     (".subdivide(levels: 1)", "smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes"),
     (".ground()", "move so the lowest point sits on y = 0"),
     (".center()", "move so the bounding box is centered on the origin"),
-    (".fillet(r, detail: auto)", "round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface"),
+    (".fillet(r, edges: all, detail: auto)", "round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface. edges: top | bottom | left | right | front | back (edges of that face, also rims of holes in it), x | y | z (straight edges along that axis), or a list like [top, y]: only those outside edges are rounded, the rest stay sharp"),
+    (".chamfer(c, edges: all)", "cut the edges flat at 45 degrees, c wide on each face; same edges: choices as .fillet; works on boxes, cylinders, tubes, extrusions, gears and their cuts; edges not picked stay sharp"),
 ];
 
 fn suggest(name: &str, options: &[&str]) -> String {
@@ -773,7 +774,7 @@ const FN_NAMES: &[&str] = &[
 ];
 const METHOD_NAMES: &[&str] = &[
     "move", "at", "rotate", "scale", "mirror", "flip", "array", "radial", "mat", "paint", "grain", "smooth", "flat", "cut", "join", "keep",
-    "ground", "center", "subdivide", "blend", "fillet",
+    "ground", "center", "subdivide", "blend", "fillet", "chamfer", "bevel",
 ];
 
 /// How to call a built-in shape (shown with its errors) and how many values it takes in order.
@@ -827,6 +828,99 @@ fn round_piece(p: &crate::sdf::Piece, r: f64) -> crate::sdf::Piece {
         other => other.clone(),
     };
     Piece { shape: std::sync::Arc::new(shape), ..p.clone() }
+}
+
+/// The same piece with the picked edges rounded or chamfered by r (world meters).
+/// `w2`: world -> the space the piece lives in; `kk`: world size of one unit there.
+fn edge_piece(p: &crate::sdf::Piece, w2: &M4, picks: &[crate::sdf::Pick], r: f64, chamfer: bool, kk: f64, picked: &mut (usize, bool)) -> crate::sdf::Piece {
+    use crate::sdf::{inverse, EdgeOp, Field};
+    let w2s = w2.then(p.inv);
+    let s2w = inverse(&w2s);
+    let kp = kk * p.k;
+    let rs = r / kp.max(1e-12);
+    let core = p.shape.core().clone();
+    let shape = match &core {
+        Shape::Box { h, .. } => Some(rs.min(h.x).min(h.y).min(h.z)),
+        Shape::Cyl { r1, hh, .. } => Some(rs.min(*hh).min(r1.max(1e-9))),
+        Shape::Tube { t, hh, .. } => Some(rs.min(t * 0.5).min(*hh)),
+        Shape::Extrude { hd, .. } => {
+            picked.1 = true;
+            Some(rs.min(*hd))
+        }
+        Shape::Blend(f) => {
+            let add = f.add.iter().map(|q| edge_piece(q, &w2s, picks, r, chamfer, kp, picked)).collect();
+            let nf = std::sync::Arc::new(Field::new(add, f.cut.clone(), f.k, f.kc));
+            // earlier treatments stay; the field under them gets the treated pieces
+            fn swap(s: &Shape, nf: &std::sync::Arc<Field>) -> std::sync::Arc<Shape> {
+                std::sync::Arc::new(match s {
+                    Shape::Edged { base, op } => Shape::Edged { base: swap(base, nf), op: op.clone() },
+                    _ => Shape::Blend(nf.clone()),
+                })
+            }
+            let base = swap(&p.shape, &nf);
+            if f.cut.is_empty() {
+                return crate::sdf::Piece { shape: base, ..p.clone() };
+            }
+            picked.1 = true;
+            let op = EdgeOp::new(picks.to_vec(), rs, chamfer, s2w, &Shape::Blend(nf));
+            return crate::sdf::Piece { shape: std::sync::Arc::new(Shape::Edged { base, op: std::sync::Arc::new(op) }), ..p.clone() };
+        }
+        _ => None,
+    };
+    match shape {
+        Some(rr) => {
+            let op = EdgeOp::new(picks.to_vec(), rr, chamfer, s2w, &p.shape);
+            picked.0 += op.picked(&core).unwrap_or(0);
+            crate::sdf::Piece { shape: std::sync::Arc::new(Shape::Edged { base: p.shape.clone(), op: std::sync::Arc::new(op) }), ..p.clone() }
+        }
+        None => p.clone(),
+    }
+}
+
+/// Smallest earlier edge treatment inside a piece (world meters), so a re-mesh keeps it.
+fn min_treat(p: &crate::sdf::Piece, kk: f64) -> f64 {
+    fn walk(s: &Shape, k: f64) -> f64 {
+        match s {
+            Shape::Edged { base, op } => (op.r * k * if op.chamfer { 1.0 } else { 0.67 }).min(walk(base, k)),
+            Shape::Blend(f) => f.add.iter().chain(f.cut.iter()).map(|q| min_treat(q, k)).fold(f64::INFINITY, f64::min),
+            _ => f64::INFINITY,
+        }
+    }
+    walk(&p.shape, kk * p.k)
+}
+
+/// `edges:` of .fillet / .chamfer: top bottom left right front back (edges of those faces,
+/// also rims of holes in them), x y z (straight edges along that axis), all, or a list.
+fn edge_picks(v: Option<Value>, at: (usize, usize), what: &str) -> Result<Option<Vec<crate::sdf::Pick>>, Error> {
+    use crate::sdf::Pick;
+    let items = match v {
+        None => return Ok(None),
+        Some(Value::List(l)) => l,
+        Some(x) => vec![x],
+    };
+    let mut out = Vec::new();
+    let names = ["top", "bottom", "left", "right", "front", "back", "x", "y", "z", "all"];
+    for it in items {
+        let s = match it {
+            Value::Sym(s) | Value::Str(s) => s,
+            other => return err(at, format!("{what}: edges must be names like top or [top, y], got {}", other.kind())),
+        };
+        let pk = match s.as_str() {
+            "top" | "up" => Pick::Face(v3(0., 1., 0.)),
+            "bottom" | "down" => Pick::Face(v3(0., -1., 0.)),
+            "right" => Pick::Face(v3(1., 0., 0.)),
+            "left" => Pick::Face(v3(-1., 0., 0.)),
+            "front" => Pick::Face(v3(0., 0., 1.)),
+            "back" => Pick::Face(v3(0., 0., -1.)),
+            "x" => Pick::Along(v3(1., 0., 0.)),
+            "y" | "vertical" => Pick::Along(v3(0., 1., 0.)),
+            "z" => Pick::Along(v3(0., 0., 1.)),
+            "all" => return Ok(Some(Vec::new())),
+            _ => return err(at, format!("{what}: unknown edges '{s}'. Use top, bottom, left, right, front, back (edges of that face), x, y, z (edges along that axis) or all, e.g. edges: [top, y].{}", suggest(&s, &names))),
+        };
+        out.push(pk);
+    }
+    Ok(Some(out))
 }
 
 /// Evaluated call arguments with positional + named lookup.
@@ -1855,6 +1949,44 @@ impl Ctx {
         Ok(out)
     }
 
+    /// Round or chamfer the picked edges; edges not picked stay sharp.
+    fn edge_treat(&mut self, m: &Mesh, r: f64, picks: Vec<crate::sdf::Pick>, chamfer: bool, cell: Option<f64>, at: (usize, usize)) -> Result<Mesh, Error> {
+        use crate::sdf::{Field, Piece};
+        let what = if chamfer { ".chamfer" } else { ".fillet" };
+        let mut picked = (0usize, false);
+        let add: Vec<Piece> = m.pieces.iter().map(|p| edge_piece(p, &M4::identity(), &picks, r, chamfer, 1.0, &mut picked)).collect();
+        if picked.0 == 0 && !picked.1 {
+            self.warnings.push(format!("line {}: {what}: no edges matched{}; nothing was changed", at.0, if picks.is_empty() { " (spheres, capsules, cushions and lathes have no sharp edges)" } else { " the edges you picked (top means edges of a face that points up, x/y/z edges along that axis)" }));
+        }
+        let f = Field::new(add, Vec::new(), 0.0, 0.0);
+        let (lo, hi) = f.bounds();
+        let ext = (hi - lo).x.max((hi - lo).y).max((hi - lo).z).max(1e-3);
+        let thin = f.add.iter().map(|p| p.thinnest()).fold(f64::INFINITY, f64::min);
+        let detail = (self.texsize as f64 / 512.0).sqrt();
+        let h = match cell {
+            Some(c) if c > 0.0 => c.max(ext / 600.0),
+            // flat faces and sharp edges come out exact at any cell size; the cells only
+            // need to be small enough for the rounds, chamfers and curved walls
+            _ => (if chamfer { r / 2.0 } else { r / 3.0 }).min(f.add.iter().map(|p| min_treat(p, 1.0) / 2.0).fold(f64::INFINITY, f64::min)).min(thin / 2.5).min(ext / (40.0 * detail)).max(ext / (300.0 * detail)).max(0.0002),
+        };
+        let mut mm = crate::sdf::mesh_sharp(&f, h);
+        crate::sdf::paint(&f, &mut mm);
+        if mm.tris.len() > 2000 {
+            mm = crate::optimize::simplify(&mm, 0.08, h * 0.05);
+        }
+        crate::sdf::finish_sharp(&f, &mut mm, h, 1);
+        let part = m.tris.first().map(|t| t.part).unwrap_or(0);
+        let fine = f.add.iter().map(|p| min_treat(p, 1.0)).fold(r, f64::min) * 0.02;
+        for t in mm.tris.iter_mut() {
+            t.part = part;
+            t.fine = fine as f32;
+        }
+        let mut out = Mesh::new();
+        out.tris = mm.tris;
+        out.pieces = vec![Piece::new(Shape::Blend(std::sync::Arc::new(f)))];
+        Ok(out)
+    }
+
     fn method(&mut self, obj: Value, name: &str, mut a: Args) -> Result<Value, Error> {
         let at = a.at;
         if let Value::Mat(_) = obj {
@@ -2086,16 +2218,27 @@ impl Ctx {
                 let cell = match a.get(1, "detail") { Some(Value::Num(x)) => Some(x), _ => None };
                 out(self.blend(vec![m], Vec::new(), r, r * 0.5, cell, at)?)
             }
-            "fillet" => {
-                a.check_named(&["r", "detail"])?;
-                let r = a.num_or(0, "r", 0.003)?;
+            "fillet" | "chamfer" | "bevel" => {
+                let chamfer = name != "fillet";
+                let what = if chamfer { ".chamfer" } else { ".fillet" };
+                a.check_named(&["r", "size", "edges", "detail"])?;
+                let r = a.num_or(0, if chamfer { "size" } else { "r" }, if chamfer { 0.001 } else { 0.003 })?;
+                let r = if chamfer { a.num_or(0, "r", r)? } else { a.num_or(0, "size", r)? };
                 if r <= 0.0 {
-                    return err(at, ".fillet: r must be greater than 0, e.g. .fillet(2mm)");
+                    return err(at, format!("{what}: size must be greater than 0, e.g. {what}(2mm)"));
                 }
                 if m.pieces.is_empty() {
-                    return err(at, ".fillet works on basic shapes, their cuts (a - b) and gears; this shape was bent, swept, threaded or is text. Round single shapes with round: instead, e.g. box(1, 1, 1, round: 2mm)");
+                    return err(at, format!("{what} works on basic shapes, their cuts (a - b) and gears; this shape was bent, swept, threaded or is text. Round single shapes with round: instead, e.g. box(1, 1, 1, round: 2mm)"));
                 }
-                let cell = match a.get(1, "detail") { Some(Value::Num(x)) => Some(x), _ => None };
+                // second value: edges (a name or list) or, as before, detail (a number)
+                let second = a.get(1, "edges");
+                let (picks, cell) = match second {
+                    Some(Value::Num(x)) if a.named.iter().all(|(n, _)| n != "edges") => (None, Some(x)),
+                    v => (edge_picks(v, at, what)?, match a.get(99, "detail") { Some(Value::Num(x)) => Some(x), _ => None }),
+                };
+                if chamfer || picks.as_ref().map(|p| !p.is_empty()).unwrap_or(false) {
+                    return out(self.edge_treat(&m, r, picks.unwrap_or_default(), chamfer, cell, at)?);
+                }
                 let src = Mesh { tris: Vec::new(), pieces: m.pieces.iter().map(|p| round_piece(p, r)).collect() };
                 let mut res = self.blend_tol(vec![Rc::new(src)], Vec::new(), r, r, cell, at, 0.05)?;
                 // the rounded copy belongs to the same part and keeps its material

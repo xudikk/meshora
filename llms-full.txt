@@ -94,6 +94,14 @@ plate = (box(60mm, 6mm, 40mm) - cylinder(4.5mm, 10mm).move(20mm, 0, 0)).fillet(1
   `180 / z2 * ((z2 + 1) % 2)`). `helix: 20` makes helical teeth. `clear: 0.1mm` gives printed gears play.
 - `.fillet(r)` rounds every edge of a shape made of basic shapes and cuts, including the rim of a
   drilled hole and the inside corners of a slot.
+- Only some edges: `.fillet(3mm, edges: top)` rounds the edges of the top face (and the rims of
+  holes in it); `.chamfer(1mm, edges: [top, y])` cuts the top edges and the vertical edges flat
+  at 45 degrees. Choices: `top bottom left right front back` (edges of the face that points that
+  way, in world directions when you call it), `x y z` (straight edges running along that axis),
+  `all`. Edges you do not pick stay sharp. Three rounded box edges meet in a ball corner.
+  Works on boxes, cylinders, tubes, extrusions, gears and their cuts; outline corners of an
+  extrusion are rounded with `rect(w, h, round: r)` instead. Calls can be chained:
+  `box(...).chamfer(2mm, edges: top).fillet(4mm, edges: y)`.
 - The self-check notes parts that are not closed solids ("for 3D printing: ...").
 - `--step part.step` writes cylinders, cones, spheres and tori as true curved CAD surfaces when
   the part is exactly that shape; other parts are exact flat-faceted solids.
@@ -183,7 +191,8 @@ at the model from all sides and fix it without another try.
 - `.subdivide(levels: 1)`: smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes
 - `.ground()`: move so the lowest point sits on y = 0
 - `.center()`: move so the bounding box is centered on the origin
-- `.fillet(r, detail: auto)`: round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface
+- `.fillet(r, edges: all, detail: auto)`: round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface. edges: top | bottom | left | right | front | back (edges of that face, also rims of holes in it), x | y | z (straight edges along that axis), or a list like [top, y]: only those outside edges are rounded, the rest stay sharp
+- `.chamfer(c, edges: all)`: cut the edges flat at 45 degrees, c wide on each face; same edges: choices as .fillet; works on boxes, cylinders, tubes, extrusions, gears and their cuts; edges not picked stay sharp
 
 ## Material presets
 
