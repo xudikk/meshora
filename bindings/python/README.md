@@ -4,7 +4,7 @@
 (glTF 2.0, PBR materials) that drops straight into Godot, three.js, Blender or any game engine,
 plus a PNG preview to check the result. One small Rust binary, no GPU, no Blender.
 
-![Gaming chair built with Meshora](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/gaming_chair.png)
+![Meshora: a short script becomes a textured 3D model. A sofa, barrel and crate, gear train, gaming PC, brick house and shield, all built with Meshora](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/hero.png)
 
 ```
 oak   = wood(color: #b98a58)
