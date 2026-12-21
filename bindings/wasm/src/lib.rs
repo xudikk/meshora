@@ -49,6 +49,15 @@ pub fn cad(script: &str, kind: &str) -> String {
     (if svg { r.svg } else { r.step }).unwrap_or_default()
 }
 
+/// 3D printing file of a script: `kind` "stl" (binary, millimeters, Z up) or "3mf" (zip,
+/// one object per part, colours). Empty on an error.
+#[wasm_bindgen]
+pub fn print_file(script: &str, kind: &str) -> Vec<u8> {
+    let stl = kind == "stl";
+    let r = meshora::build(script, meshora::BuildOpts { glb: false, stl, threemf: !stl, ..meshora::BuildOpts::default() });
+    (if stl { r.stl } else { r.threemf }).unwrap_or_default()
+}
+
 /// Add a photo texture set (JPEG bytes; normal map in OpenGL convention) so materials can
 /// use real scans in WebAssembly, where there is no texture folder to read. `size` is the
 /// metres one tile covers.
@@ -77,6 +86,8 @@ pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {
             merge: None,
             svg: false,
             step: false,
+            stl: false,
+            threemf: false,
             check: true,
         },
     );

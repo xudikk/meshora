@@ -320,6 +320,11 @@ pub fn union(a: &Mesh, b: &Mesh) -> Mesh {
         m.merge(b);
         return m;
     }
+    // closed solids: robust boolean (always a closed result); else the BSP below
+    if let Some(mut m) = crate::brep::mesh_boolean(a, b, '+') {
+        m.pieces = a.pieces.iter().chain(&b.pieces).cloned().collect();
+        return m;
+    }
     let (alo, ahi) = a.bounds();
     let (blo, bhi) = b.bounds();
     let ta = Node::new(to_polys(a));
@@ -336,7 +341,9 @@ pub fn union(a: &Mesh, b: &Mesh) -> Mesh {
     flip_all(&mut bp);
     out.extend(bp);
     out.extend(bf);
-    to_mesh(out)
+    let mut m = to_mesh(out);
+    m.pieces = a.pieces.iter().chain(&b.pieces).cloned().collect();
+    m
 }
 
 pub fn subtract(a: &Mesh, b: &Mesh) -> Mesh {
@@ -344,6 +351,14 @@ pub fn subtract(a: &Mesh, b: &Mesh) -> Mesh {
         return a.clone();
     }
     let bm = with_cut_material(a, b);
+    if let Some(sa) = crate::brep::solid_union(a) {
+        if let Some(mut m) = crate::brep::mesh_boolean(&sa, &crate::brep::solid_union(&bm).unwrap_or(bm.clone()), '-') {
+            // one closed solid: it is one part
+            let p = crate::brep::main_part(a);
+            m.tris.iter_mut().for_each(|t| t.part = p);
+            return m;
+        }
+    }
     let (blo, bhi) = bm.bounds();
     let mut ta = Node::new(to_polys(a));
     let tb = Node::new(to_polys(&bm));
@@ -368,6 +383,13 @@ pub fn intersect(a: &Mesh, b: &Mesh) -> Mesh {
         return Mesh::new();
     }
     let bm = with_cut_material(a, b);
+    if let Some(sa) = crate::brep::solid_union(a) {
+        if let Some(mut m) = crate::brep::mesh_boolean(&sa, &crate::brep::solid_union(&bm).unwrap_or(bm.clone()), '&') {
+            let p = crate::brep::main_part(a);
+            m.tris.iter_mut().for_each(|t| t.part = p);
+            return m;
+        }
+    }
     let mut ta = Node::new(to_polys(a));
     let mut tb = Node::new(to_polys(&bm));
     ta.invert();

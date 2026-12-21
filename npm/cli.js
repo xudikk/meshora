@@ -8,7 +8,7 @@ const path = require('path');
 const { build, reference, cheatsheet, downloadTextures, textureDirs } = require('./index.js');
 
 function usage() {
-  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--svg out.svg] [--step out.step] [--json]\n  meshora docs [--short]\n  meshora textures [download]   photo texture library (CC0 scans)\n  meshora mcp');
+  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--svg out.svg] [--step out.step] [--stl out.stl] [--3mf out.3mf] [--json]\n  meshora docs [--short]\n  meshora textures [download]   photo texture library (CC0 scans)\n  meshora mcp');
   process.exit(2);
 }
 
@@ -83,7 +83,7 @@ else if (cmd === 'textures') {
 }
 else if (cmd === 'docs') console.log(args.includes('--short') ? cheatsheet() : reference());
 else if (cmd === 'build' || cmd === 'check') {
-  let input, out, preview, svg, step, view = 'iso', json = false;
+  let input, out, preview, svg, step, stl, tmf, view = 'iso', json = false;
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
     if (a === '-o' || a === '--out') out = args[++i];
@@ -91,12 +91,15 @@ else if (cmd === 'build' || cmd === 'check') {
     else if (a === '--view') view = args[++i];
     else if (a === '--svg') svg = args[++i];
     else if (a === '--step') step = args[++i];
+    else if (a === '--stl') stl = args[++i];
+    else if (a === '--3mf') tmf = args[++i];
+    else if (a === '--png') preview = args[++i];
     else if (a === '--json') json = true;
     else if (a === '-' || !a.startsWith('-')) input = a;
     else usage();
   }
   if (!input) usage();
-  const r = build(readScript(input), { preview: !!preview, view, svg: !!svg, step: !!step });
+  const r = build(readScript(input), { preview: !!preview, view, svg: !!svg, step: !!step, stl: !!stl, '3mf': !!tmf });
   if (!r.ok) { console.log(json ? JSON.stringify(r.info) : r.report.trimEnd()); process.exit(1); }
   if (cmd === 'build') {
     out = out || (input === '-' ? 'model.glb' : input.replace(/\.[^./]+$/, '') + '.glb');
@@ -105,7 +108,9 @@ else if (cmd === 'build' || cmd === 'check') {
     if (preview) { fs.writeFileSync(preview, r.png); r.info.preview = preview; }
     if (svg) { fs.writeFileSync(svg, r.svg); r.info.svg = svg; }
     if (step) { fs.writeFileSync(step, r.step); r.info.step = step; }
+    if (stl) { fs.writeFileSync(stl, r.stl); r.info.stl = stl; }
+    if (tmf) { fs.writeFileSync(tmf, r['3mf']); r.info['3mf'] = tmf; }
   }
   if (json) console.log(JSON.stringify(r.info));
-  else { process.stdout.write(r.report); if (cmd === 'build') console.log(['wrote ' + out].concat([preview, svg, step].filter(Boolean).map((p) => 'wrote ' + p)).join('\n')); }
+  else { process.stdout.write(r.report); if (cmd === 'build') console.log(['wrote ' + out].concat([preview, svg, step, stl, tmf].filter(Boolean).map((p) => 'wrote ' + p)).join('\n')); }
 } else usage();

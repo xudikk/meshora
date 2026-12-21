@@ -749,3 +749,144 @@ pub fn step(scene: &Scene, file_name: &str) -> String {
         w.out
     )
 }
+
+/// Binary STL of the whole model in millimeters (for slicers and 3D printing).
+pub fn stl(scene: &Scene) -> Vec<u8> {
+    let parts = scene_parts(scene);
+    let tris: Vec<&Tri> = parts.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+    let mut b = Vec::with_capacity(84 + tris.len() * 50);
+    let mut head = format!("Meshora {} (mm)", scene.name).into_bytes();
+    head.resize(80, b' ');
+    b.extend_from_slice(&head);
+    b.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+    let f = |b: &mut Vec<u8>, v: V3| {
+        for x in [v.x, v.y, v.z] {
+            b.extend_from_slice(&(x as f32).to_le_bytes());
+        }
+    };
+    // Y up (glTF) -> Z up (printers): (x, y, z) -> (x, -z, y)
+    let zup = |p: V3| v3(p.x * 1000.0, -p.z * 1000.0, p.y * 1000.0);
+    for t in tris {
+        let (a, c, d) = (zup(t.v[0].p), zup(t.v[1].p), zup(t.v[2].p));
+        f(&mut b, (c - a).cross(d - a).norm());
+        f(&mut b, a);
+        f(&mut b, c);
+        f(&mut b, d);
+        b.extend_from_slice(&[0, 0]);
+    }
+    b
+}
+
+/// 3MF (zip with one object per part, millimeters, base colours), the modern 3D-print file.
+pub fn threemf(scene: &Scene) -> Vec<u8> {
+    use std::fmt::Write;
+    let parts = scene_parts(scene);
+    let mats = crate::glb::material_table(scene);
+    let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n <metadata name=\"Application\">Meshora</metadata>\n <resources>\n");
+    // one base material per scene material
+    let mut used: Vec<usize> = Vec::new();
+    for (_, ts) in &parts {
+        for t in ts {
+            if let Some(m) = t.mat {
+                if !used.contains(&m) {
+                    used.push(m);
+                }
+            }
+        }
+    }
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let hexc = |c: [f64; 3]| format!("#{:02X}{:02X}{:02X}", (crate::material::lin_to_srgb(c[0]) * 255.0).round() as u8, (crate::material::lin_to_srgb(c[1]) * 255.0).round() as u8, (crate::material::lin_to_srgb(c[2]) * 255.0).round() as u8);
+    let _ = writeln!(x, "  <basematerials id=\"1\">");
+    let _ = writeln!(x, "   <base name=\"default\" displaycolor=\"#B4B4B4\"/>");
+    for m in &used {
+        let (name, col) = mats.get(*m).map(|mm| (mm.name.clone(), mm.color)).unwrap_or(("material".into(), [0.7, 0.7, 0.7]));
+        let _ = writeln!(x, "   <base name=\"{}\" displaycolor=\"{}\"/>", esc(&name), hexc(col));
+    }
+    let _ = writeln!(x, "  </basematerials>");
+    let zup = |p: V3| v3(p.x * 1000.0, -p.z * 1000.0, p.y * 1000.0);
+    let mut ids = Vec::new();
+    for (i, (pname, ts)) in parts.iter().enumerate() {
+        let (pos, faces, fm) = indexed(ts);
+        if faces.is_empty() {
+            continue;
+        }
+        let id = i + 2;
+        ids.push(id);
+        let _ = writeln!(x, "  <object id=\"{id}\" name=\"{}\" type=\"model\" pid=\"1\" pindex=\"0\">\n   <mesh>\n    <vertices>", esc(pname));
+        for p in &pos {
+            let q = zup(*p);
+            let _ = writeln!(x, "     <vertex x=\"{:.4}\" y=\"{:.4}\" z=\"{:.4}\"/>", q.x, q.y, q.z);
+        }
+        let _ = writeln!(x, "    </vertices>\n    <triangles>");
+        for (f, m) in faces.iter().zip(&fm) {
+            let pi = m.and_then(|m| used.iter().position(|u| *u == m)).map(|k| k + 1).unwrap_or(0);
+            let _ = writeln!(x, "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" pid=\"1\" p1=\"{pi}\"/>", f[0], f[1], f[2]);
+        }
+        let _ = writeln!(x, "    </triangles>\n   </mesh>\n  </object>");
+    }
+    let _ = writeln!(x, " </resources>\n <build>");
+    for id in ids {
+        let _ = writeln!(x, "  <item objectid=\"{id}\"/>");
+    }
+    let _ = writeln!(x, " </build>\n</model>");
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("[Content_Types].xml", b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/></Types>".to_vec()),
+        ("_rels/.rels", b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>".to_vec()),
+        ("3D/3dmodel.model", x.into_bytes()),
+    ];
+    zip(&files)
+}
+
+/// Minimal zip writer (deflate).
+fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    let le16 = |v: &mut Vec<u8>, x: u16| v.extend_from_slice(&x.to_le_bytes());
+    let le32 = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
+    for (name, data) in files {
+        let crc = crc32fast::hash(data);
+        let comp = miniz_oxide::deflate::compress_to_vec(data, 6);
+        let off = out.len() as u32;
+        le32(&mut out, 0x04034b50);
+        le16(&mut out, 20);
+        le16(&mut out, 0);
+        le16(&mut out, 8);
+        le16(&mut out, 0);
+        le16(&mut out, 0x21);
+        le32(&mut out, crc);
+        le32(&mut out, comp.len() as u32);
+        le32(&mut out, data.len() as u32);
+        le16(&mut out, name.len() as u16);
+        le16(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&comp);
+        le32(&mut central, 0x02014b50);
+        le16(&mut central, 20);
+        le16(&mut central, 20);
+        le16(&mut central, 0);
+        le16(&mut central, 8);
+        le16(&mut central, 0);
+        le16(&mut central, 0x21);
+        le32(&mut central, crc);
+        le32(&mut central, comp.len() as u32);
+        le32(&mut central, data.len() as u32);
+        le16(&mut central, name.len() as u16);
+        for _ in 0..4 {
+            le16(&mut central, 0);
+        }
+        le32(&mut central, 0);
+        le32(&mut central, off);
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_off = out.len() as u32;
+    out.extend_from_slice(&central);
+    le32(&mut out, 0x06054b50);
+    le16(&mut out, 0);
+    le16(&mut out, 0);
+    le16(&mut out, files.len() as u16);
+    le16(&mut out, files.len() as u16);
+    le32(&mut out, central.len() as u32);
+    le32(&mut out, cd_off);
+    le16(&mut out, 0);
+    out
+}

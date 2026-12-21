@@ -75,6 +75,8 @@ function build(script, opts = {}) {
   o.free();
   if (out.ok && opts.svg) out.svg = wasm.cad(String(script), 'svg');
   if (out.ok && opts.step) out.step = wasm.cad(String(script), 'step');
+  if (out.ok && opts.stl) out.stl = Buffer.from(wasm.print_file(String(script), 'stl'));
+  if (out.ok && opts['3mf']) out['3mf'] = Buffer.from(wasm.print_file(String(script), '3mf'));
   return out;
 }
 

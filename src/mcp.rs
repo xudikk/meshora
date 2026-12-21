@@ -20,7 +20,9 @@ fn tools() -> Value {
                 "merge": {"type": "boolean", "description": "join all parts into one mesh: one draw call per material (best for many copies)"},
                 "lods": {"type": "integer", "minimum": 0, "maximum": 3, "description": "also save this many lower-detail copies next to the .glb (name.lod1.glb ...)"},
                 "svg": {"type": "boolean", "description": "also save a technical drawing (front, top, side, iso views with sizes) as name.svg"},
-                "step": {"type": "boolean", "description": "also save name.step for CAD (FreeCAD, Fusion, SolidWorks): one solid per part, millimeters"}
+                "step": {"type": "boolean", "description": "also save name.step for CAD (FreeCAD, Fusion, SolidWorks): one solid per part, millimeters"},
+                "stl": {"type": "boolean", "description": "also save name.stl for 3D printing (millimeters, Z up)"},
+                "3mf": {"type": "boolean", "description": "also save name.3mf for 3D printing (one object per part, colours)"}
             }, "required": ["script"]}
         },
         {
@@ -80,6 +82,8 @@ fn call(name: &str, args: &Value) -> Value {
                     merge: args["merge"].as_bool(),
                     svg: save.is_some() && args["svg"].as_bool().unwrap_or(false),
                     step: save.is_some() && args["step"].as_bool().unwrap_or(false),
+                    stl: save.is_some() && args["stl"].as_bool().unwrap_or(false),
+                    threemf: save.is_some() && args["3mf"].as_bool().unwrap_or(false),
                     check: true,
                 },
             );
@@ -100,6 +104,15 @@ fn call(name: &str, args: &Value) -> Value {
                 }
                 let stem = path.trim_end_matches(".glb").to_string();
                 for (ext, data) in [("svg", &r.svg), ("step", &r.step)] {
+                    if let Some(d) = data {
+                        let p = format!("{stem}.{ext}");
+                        if let Err(e) = std::fs::write(&p, d) {
+                            return text(format!("{report}error: cannot write {p}: {e}"), true);
+                        }
+                        report.push_str(&format!("saved {p}\n"));
+                    }
+                }
+                for (ext, data) in [("stl", &r.stl), ("3mf", &r.threemf)] {
                     if let Some(d) = data {
                         let p = format!("{stem}.{ext}");
                         if let Err(e) = std::fs::write(&p, d) {

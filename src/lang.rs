@@ -1959,6 +1959,27 @@ impl Ctx {
             self.warnings.push(format!("line {}: {what}: no edges matched{}; nothing was changed", at.0, if picks.is_empty() { " (spheres, capsules, cushions and lathes have no sharp edges)" } else { " the edges you picked (top means edges of a face that points up, x/y/z edges along that axis)" }));
         }
         let f = Field::new(add, Vec::new(), 0.0, 0.0);
+        // exact rings of points when the shape allows it (boxes, cylinders, tubes,
+        // extrusions and gears, joined and cut); otherwise mesh the field
+        let exact = if std::env::var_os("MESHORA_FIELD_EDGES").is_none() { crate::brep::edge_treat(&m.pieces, &picks, r, chamfer) } else { None };
+        let mm = match exact {
+            Some(b) => b,
+            None => self.edge_field(&f, r, chamfer, cell),
+        };
+        let part = m.tris.first().map(|t| t.part).unwrap_or(0);
+        let fine = f.add.iter().map(|p| min_treat(p, 1.0)).fold(r, f64::min) * 0.02;
+        let mut mm = mm;
+        for t in mm.tris.iter_mut() {
+            t.part = part;
+            t.fine = fine as f32;
+        }
+        let mut out = Mesh::new();
+        out.tris = mm.tris;
+        out.pieces = vec![Piece::new(Shape::Blend(std::sync::Arc::new(f)))];
+        Ok(out)
+    }
+
+    fn edge_field(&self, f: &crate::sdf::Field, r: f64, chamfer: bool, cell: Option<f64>) -> Mesh {
         let (lo, hi) = f.bounds();
         let ext = (hi - lo).x.max((hi - lo).y).max((hi - lo).z).max(1e-3);
         let thin = f.add.iter().map(|p| p.thinnest()).fold(f64::INFINITY, f64::min);
@@ -1969,22 +1990,13 @@ impl Ctx {
             // need to be small enough for the rounds, chamfers and curved walls
             _ => (if chamfer { r / 2.0 } else { r / 3.0 }).min(f.add.iter().map(|p| min_treat(p, 1.0) / 2.0).fold(f64::INFINITY, f64::min)).min(thin / 2.5).min(ext / (40.0 * detail)).max(ext / (300.0 * detail)).max(0.0002),
         };
-        let mut mm = crate::sdf::mesh_sharp(&f, h);
-        crate::sdf::paint(&f, &mut mm);
+        let mut mm = crate::sdf::mesh_sharp(f, h);
+        crate::sdf::paint(f, &mut mm);
         if mm.tris.len() > 2000 {
             mm = crate::optimize::simplify(&mm, 0.08, h * 0.05);
         }
-        crate::sdf::finish_sharp(&f, &mut mm, h, 1);
-        let part = m.tris.first().map(|t| t.part).unwrap_or(0);
-        let fine = f.add.iter().map(|p| min_treat(p, 1.0)).fold(r, f64::min) * 0.02;
-        for t in mm.tris.iter_mut() {
-            t.part = part;
-            t.fine = fine as f32;
-        }
-        let mut out = Mesh::new();
-        out.tris = mm.tris;
-        out.pieces = vec![Piece::new(Shape::Blend(std::sync::Arc::new(f)))];
-        Ok(out)
+        crate::sdf::finish_sharp(f, &mut mm, h, 1);
+        mm
     }
 
     fn method(&mut self, obj: Value, name: &str, mut a: Args) -> Result<Value, Error> {

@@ -19,6 +19,8 @@ usage:
                 [--web] [--lod N] [--merge]   web: smaller file for three.js; lod: also write N
                 lower-detail copies; merge: one mesh, one draw call per material
                 [--svg drawing.svg] [--step part.step]   technical drawing / CAD file (mm)
+                [--stl part.stl] [--3mf part.3mf]       3D printing files (mm, Z up)
+                [--png out.png]   same as --preview
   meshora check <script.meshora | -> [--json] [--preview views.png] [--no-image]
                 self-check: stats, then parts that float, overlap exactly, hide inside others
                 or go below the floor (each with the fix), 3D-printing notes; writes a
@@ -45,6 +47,8 @@ pub fn run(args: Vec<String>) {
     let mut preview: Option<String> = None;
     let mut svg_out: Option<String> = None;
     let mut step_out: Option<String> = None;
+    let mut stl_out: Option<String> = None;
+    let mut tmf_out: Option<String> = None;
     let mut o = BuildOpts::default();
     let mut json_out = false;
     let mut short = false;
@@ -58,7 +62,7 @@ pub fn run(args: Vec<String>) {
         };
         match a {
             "-o" | "--out" => out = Some(val()),
-            "--preview" | "-p" => preview = Some(val()),
+            "--preview" | "-p" | "--png" => preview = Some(val()),
             "--view" => {
                 let v = val();
                 o.view = render::View::parse(&v).unwrap_or_else(|| {
@@ -69,6 +73,8 @@ pub fn run(args: Vec<String>) {
             "--grid" => o.grid = true,
             "--svg" => svg_out = Some(val()),
             "--step" => step_out = Some(val()),
+            "--stl" => stl_out = Some(val()),
+            "--3mf" => tmf_out = Some(val()),
             "--web" => o.web = Some(true),
             "--full" => o.web = Some(false),
             "--merge" => o.merge = Some(true),
@@ -142,6 +148,8 @@ pub fn run(args: Vec<String>) {
             o.preview = preview.is_some();
             o.svg = svg_out.is_some();
             o.step = step_out.is_some();
+            o.stl = stl_out.is_some();
+            o.threemf = tmf_out.is_some();
             let r = build(&src, o);
             let mut js = r.json.clone();
             if !r.ok {
@@ -168,6 +176,13 @@ pub fn run(args: Vec<String>) {
             for (key, path, data) in [("svg", &svg_out, &r.svg), ("step", &step_out, &r.step)] {
                 if let (Some(p), Some(d)) = (path, data) {
                     write(Path::new(p), d.as_bytes());
+                    js[key] = serde_json::json!(p);
+                    extra.push(p.clone());
+                }
+            }
+            for (key, path, data) in [("stl", &stl_out, &r.stl), ("3mf", &tmf_out, &r.threemf)] {
+                if let (Some(p), Some(d)) = (path, data) {
+                    write(Path::new(p), d);
                     js[key] = serde_json::json!(p);
                     extra.push(p.clone());
                 }

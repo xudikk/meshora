@@ -565,6 +565,63 @@ fn wrap_i(i: i64, p: i64) -> i64 {
 }
 
 pub fn generate(m: &Material, size: usize) -> TexSet {
+    let k = crate::cache::key(&[format!("{m:?}|{size}").as_bytes()]);
+    if let Some(t) = crate::cache::get("tex", k).and_then(|b| TexSet::from_bytes(&b)) {
+        return t;
+    }
+    let t = generate_fresh(m, size);
+    crate::cache::put("tex", k, &t.to_bytes());
+    t
+}
+
+impl TexSet {
+    fn to_bytes(&self) -> Vec<u8> {
+        let n = self.size * self.size;
+        let mut b = Vec::with_capacity(16 + n * 10);
+        b.extend_from_slice(&(self.size as u32).to_le_bytes());
+        for img in [&self.albedo, &self.orm, &self.normal] {
+            for p in img.iter() {
+                b.extend_from_slice(p);
+            }
+        }
+        if let Some((g, f)) = &self.grey {
+            b.push(1);
+            b.extend_from_slice(g);
+            for x in f {
+                b.extend_from_slice(&x.to_le_bytes());
+            }
+        } else {
+            b.push(0);
+        }
+        b
+    }
+    fn from_bytes(b: &[u8]) -> Option<TexSet> {
+        let size = u32::from_le_bytes(b.get(0..4)?.try_into().ok()?) as usize;
+        let n = size * size;
+        let mut at = 4;
+        let mut img = || -> Option<Vec<[u8; 3]>> {
+            let s = b.get(at..at + 3 * n)?;
+            at += 3 * n;
+            Some(s.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+        };
+        let (albedo, orm, normal) = (img()?, img()?, img()?);
+        let grey = match *b.get(at)? {
+            0 => None,
+            _ => {
+                let g = b.get(at + 1..at + 1 + n)?.to_vec();
+                let mut f = [0.0; 3];
+                for (i, x) in f.iter_mut().enumerate() {
+                    let o = at + 1 + n + 8 * i;
+                    *x = f64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?);
+                }
+                Some((g, f))
+            }
+        };
+        Some(TexSet { size, albedo, orm, normal, grey })
+    }
+}
+
+fn generate_fresh(m: &Material, size: usize) -> TexSet {
     let mut t = generate_raw(m, size);
     if (m.lift - 1.0).abs() > 1e-6 {
         let mut lut = [0u8; 256];
@@ -700,6 +757,10 @@ fn photo_texset(m: &Material, p: &crate::photo::Photo, n: usize) -> TexSet {
 }
 
 pub fn jpeg_grey(data: &[u8], w: usize, h: usize, quality: u8) -> Vec<u8> {
+    let k = crate::cache::key(&[b"jg", data, &[quality], &(w as u64).to_le_bytes()]);
+    crate::cache::bytes("img", k, || jpeg_grey_raw(data, w, h, quality))
+}
+fn jpeg_grey_raw(data: &[u8], w: usize, h: usize, quality: u8) -> Vec<u8> {
     let mut out = Vec::new();
     let enc = jpeg_encoder::Encoder::new(&mut out, quality);
     enc.encode(data, w as u16, h as u16, jpeg_encoder::ColorType::Luma).expect("jpeg encode");
@@ -707,6 +768,10 @@ pub fn jpeg_grey(data: &[u8], w: usize, h: usize, quality: u8) -> Vec<u8> {
 }
 
 pub fn png_grey(data: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let k = crate::cache::key(&[b"pg", data, &(w as u64).to_le_bytes()]);
+    crate::cache::bytes("img", k, || png_grey_raw(data, w, h))
+}
+fn png_grey_raw(data: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut out = Vec::new();
     {
         let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
@@ -720,6 +785,10 @@ pub fn png_grey(data: &[u8], w: usize, h: usize) -> Vec<u8> {
 }
 
 pub fn png_rgb(data: &[[u8; 3]], w: usize, h: usize) -> Vec<u8> {
+    let k = crate::cache::key(&[b"pc", data.as_flattened(), &(w as u64).to_le_bytes()]);
+    crate::cache::bytes("img", k, || png_rgb_raw(data, w, h))
+}
+fn png_rgb_raw(data: &[[u8; 3]], w: usize, h: usize) -> Vec<u8> {
     let mut out = Vec::new();
     {
         let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
@@ -734,6 +803,10 @@ pub fn png_rgb(data: &[[u8; 3]], w: usize, h: usize) -> Vec<u8> {
 }
 
 pub fn jpeg_rgb(data: &[[u8; 3]], w: usize, h: usize, quality: u8, keep_color: bool) -> Vec<u8> {
+    let k = crate::cache::key(&[b"jc", data.as_flattened(), &[quality, keep_color as u8], &(w as u64).to_le_bytes()]);
+    crate::cache::bytes("img", k, || jpeg_rgb_raw(data, w, h, quality, keep_color))
+}
+fn jpeg_rgb_raw(data: &[[u8; 3]], w: usize, h: usize, quality: u8, keep_color: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut enc = jpeg_encoder::Encoder::new(&mut out, quality);
     if keep_color {

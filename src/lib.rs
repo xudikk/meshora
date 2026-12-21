@@ -7,6 +7,8 @@
 //! assert!(out.glb.unwrap().starts_with(b"glTF"));
 //! ```
 pub mod bake;
+pub mod brep;
+pub mod cache;
 pub mod cad;
 pub mod check;
 pub mod cli;
@@ -39,6 +41,10 @@ pub struct BuildResult {
     pub svg: Option<String>,
     /// STEP (AP214) file for CAD programs when asked for
     pub step: Option<String>,
+    /// binary STL (millimeters, Z up) when asked for
+    pub stl: Option<Vec<u8>>,
+    /// 3MF (zip, millimeters, one object per part) when asked for
+    pub threemf: Option<Vec<u8>>,
     pub report: String,
     pub ok: bool,
     /// machine-readable summary (for --json and MCP)
@@ -64,13 +70,17 @@ pub struct BuildOpts {
     pub svg: bool,
     /// also make a STEP file
     pub step: bool,
+    /// also make an STL file
+    pub stl: bool,
+    /// also make a 3MF file
+    pub threemf: bool,
     /// run the self-check (floating, overlapping, hidden parts, floor, holes)
     pub check: bool,
 }
 
 impl Default for BuildOpts {
     fn default() -> Self {
-        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None, svg: false, step: false, check: true }
+        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None, svg: false, step: false, stl: false, threemf: false, check: true }
     }
 }
 
@@ -90,6 +100,8 @@ pub fn build(src: &str, o: BuildOpts) -> BuildResult {
         png: None,
         svg: None,
         step: None,
+        stl: None,
+        threemf: None,
         report: "internal error while building (please report the script)".into(),
         ok: false,
         json: serde_json::json!({"ok": false, "error": {"line": 0, "col": 0, "message": "internal error"}}),
@@ -108,12 +120,15 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
                 png: None,
                 svg: None,
                 step: None,
+                stl: None,
+                threemf: None,
                 report: format!("error: {e}\n"),
                 ok: false,
                 json: serde_json::json!({"ok": false, "error": {"line": e.line, "col": e.col, "message": e.msg}}),
             }
         }
     };
+    let ms_script = t0.ms();
     if let Some(w) = o.web {
         scene.web = w;
     }
@@ -126,20 +141,30 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     if scene.split && !scene.merge {
         scene.instances = optimize::find_instances(&scene.nodes, &scene.part_names);
     }
+    let tb = Clock::start();
     bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
+    let ms_bake = tb.ms();
+    let tk = Clock::start();
     // compact first, while every part is still closed (the CAD exports want solids)
     let compacted = optimize::compact(&mut scene.nodes, scene.compact);
+    let ms_compact = tk.ms();
     let tc = Clock::start();
     let checked = if o.check { Some(check::check(&scene)) } else { None };
     let check_ms = tc.ms();
-    let (mut svg, mut step) = (None, None);
-    if o.svg || o.step {
+    let (mut svg, mut step, mut stl, mut threemf) = (None, None, None, None);
+    if o.svg || o.step || o.stl || o.threemf {
         let cad = scene.clone_shallow();
         if o.svg {
             svg = Some(cad::svg(&cad));
         }
         if o.step {
             step = Some(cad::step(&cad, &format!("{}.step", scene.name)));
+        }
+        if o.stl {
+            stl = Some(cad::stl(&cad));
+        }
+        if o.threemf {
+            threemf = Some(cad::threemf(&cad));
         }
     }
     let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
@@ -155,7 +180,9 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     let mut glb_bytes = None;
     let parts: Vec<serde_json::Value> = scene.nodes.iter().map(|(n, m)| serde_json::json!({"name": n, "triangles": m.tris.len()})).collect();
     let mut js = serde_json::json!({"ok": true, "name": scene.name, "parts": parts, "warnings": scene.warnings});
+    let te = Clock::start();
     let (bytes, st) = glb::export(&scene, &mut cache);
+    let ms_export = te.ms();
     let (lo, hi) = st.bounds;
     let sz = hi - lo;
     report.push_str(&format!(
@@ -233,7 +260,8 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         report.push_str(&format!("time: {:.0} ms\n", ms));
     }
     js["ms"] = serde_json::json!(ms.round());
-    BuildResult { glb: glb_bytes, lods, png, svg, step, report, ok: true, json: js }
+    js["phases_ms"] = serde_json::json!({"script": ms_script.round(), "bake": ms_bake.round(), "compact": ms_compact.round(), "check": check_ms.round(), "export": ms_export.round()});
+    BuildResult { glb: glb_bytes, lods, png, svg, step, stl, threemf, report, ok: true, json: js }
 }
 
 

@@ -140,7 +140,8 @@ pub fn bake(nodes: &mut [(String, Mesh)], mats: &mut [Material], strength: f64) 
         return;
     }
     let diag = (hi - lo).len();
-    let reach = (diag * 0.06).clamp(0.03, 0.15);
+    // small parts (a gear, a bolt) get a short reach, furniture keeps 3-15 cm
+    let reach = (diag * 0.06).clamp(0.03f64.min(diag * 0.08), 0.15);
     let grid = Grid::build(occ, lo - v3(reach, reach, reach), (reach / 3.0).max(diag / 400.0));
     let floor = lo.y;
 
