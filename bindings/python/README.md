@@ -32,6 +32,10 @@ and error messages that point to the line and suggest the fix (`unknown method '
   (revolve), `sweep` (a profile along a 3D path, with twist and taper), `loft` (smooth skin through
   stacked sections) and `.subdivide()` smoothing. Paths from `spline`, `bezier` and `arc`.
   Soft goods: `cushion` pillows, `.bend`, `.taper`, `.wrinkle`; bars between points with `beam`/`rod`.
+- **Moulded shapes:** `blend(seat, bolsters, stripe, r: 3cm)` melts basic shapes into one smooth
+  surface with soft fillets where they touch, keeping each part's material with a clean border;
+  `cut:` carves soft grooves and slots. Cushions, car bodies, handles and creatures stop looking
+  like blocks stacked on blocks.
 - **Text and details:** `text("SALE $99")` builds solid letters or flat decals from a built-in font
   (Latin with Uzbek o' g', Cyrillic, $ € № ©); `stitches(path)` lays thread along seams.
 - **Placement:** move, rotate, scale, mirror, flip, linear `array`, `radial` copies, ground, center.
@@ -48,7 +52,8 @@ and error messages that point to the line and suggest the fix (`unknown method '
 - **For agents:** `meshora mcp` is an MCP server with just two tools: `meshora` (script in, report and
   preview out, `save` writes the .glb) and `meshora_docs`. The short language guide lives inside the
   tool description, so an agent can model after one call. Headless use: `meshora build - --json`
-  reads the script from stdin and prints one JSON line. `llms.txt` holds the full reference.
+  reads the script from stdin and prints one JSON line. `llms.txt` is the short guide an agent
+  reads first (about 730 tokens); `llms-full.txt` holds every option.
 - **Light output:** JPEG textures, identical maps stored once, automatic circle and rounding
   resolution, booleans that only touch faces near the cut, no stored tangents (viewers compute them;
   `set tangents = on` adds them). Output passes the Khronos glTF validator with 0 errors.
