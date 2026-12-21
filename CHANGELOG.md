@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.8.0 (2026-12-21)
+
+### Faster
+- Picked fillets and chamfers on boxes, cylinders, cones, tubes, extrusions and gears, joined with
+  `+` / `union()` and cut with `-`, are now built straight as exact geometry: a face rim becomes a
+  band of offset outlines, a hole rim a flared cut. The test gear (24 teeth, hub, bore, keyway,
+  set screw, 0.5 mm chamfers) builds in about 0.3 s instead of 17.7 s, with half the triangles
+  (4,018 instead of 8,042). Shapes this cannot do exactly still use the field mesher.
+- Textures and their JPEG/PNG files are cached on disk (`~/.cache/meshora`, or `MESHORA_CACHE`;
+  `MESHORA_NO_CACHE=1` turns it off), so the second build of a model skips them.
+- Soft shapes (`blend`) simplify faster; dirt baking uses a shorter reach on small parts.
+- Peak memory: gear 405 MB -> 34 MB, chair 147 MB -> 76 MB. Start-up stays about 2-5 ms and 10 MB.
+- Smaller files to download: native binary 2.9 MB (stripped), npm WebAssembly 1.6 MB.
+
+### CAD accuracy
+- Cuts (`a - b`, `.cut`), `union()` and `&` use robust mesh booleans (boolmesh) when both sides are
+  closed: the result is always one closed solid (before, cuts of grouped shapes left open edges).
+  Shapes added with `+` and then cut become one part.
+- `union()` keeps its basic shapes, so `.chamfer` / `.fillet` now work on union results.
+- Machined round parts use at most 0.1 mm chord error.
+
+### Added
+- `--stl file.stl` (binary, millimeters, Z up) and `--3mf file.3mf` (one object per part, colours)
+  for 3D printing; `--png` is the same as `--preview`. MCP `meshora_build` takes `stl` and `3mf`;
+  npm `build(script, {stl: true, '3mf': true})`; WebAssembly `print_file(script, kind)`.
+- `--json` reports `phases_ms` (script, bake, compact, check, export).
+- `tools/bench.py` and a CI job: start-up, build time, peak memory, file size, triangles and
+  closed parts on a fixed set (chair, gear, bolt + nut), with Sculta (npm) alongside; numbers that
+  get clearly worse than `bench/baseline.json` show as warnings.
+- `MESHORA_DEBUG=1` prints where build time goes (exact edges, booleans, blends).
+
 ## 0.7.0 (2026-12-21)
 
 ### Added

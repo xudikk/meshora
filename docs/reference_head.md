@@ -102,6 +102,8 @@ plate = (box(60mm, 6mm, 40mm) - cylinder(4.5mm, 10mm).move(20mm, 0, 0)).fillet(1
   Works on boxes, cylinders, tubes, extrusions, gears and their cuts; outline corners of an
   extrusion are rounded with `rect(w, h, round: r)` instead. Calls can be chained:
   `box(...).chamfer(2mm, edges: top).fillet(4mm, edges: y)`.
+  Boxes, cylinders, tubes, extrusions and gears joined with `+` or `union()` and cut with `-`
+  get exact rounds and chamfers (fast, few triangles); other shapes are meshed from a field.
 - The self-check notes parts that are not closed solids ("for 3D printing: ...").
 - `--step part.step` writes cylinders, cones, spheres and tori as true curved CAD surfaces when
   the part is exactly that shape; other parts are exact flat-faceted solids.

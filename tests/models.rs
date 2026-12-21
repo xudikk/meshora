@@ -372,3 +372,39 @@ fn picked_edges_round_or_chamfer_and_the_rest_stay_sharp() {
     // the old second value (detail) still works
     ok("a = box(0.1, 0.1, 0.1).fillet(5mm, 2mm)\nexport a");
 }
+
+#[test]
+fn exact_edges_are_fast_closed_and_take_union_results() {
+    // a gear with a hub, bore, keyway and set screw, chamfered top and bottom: built as
+    // exact rings (no field), one closed solid, far below the old 17 s
+    let t = std::time::Instant::now();
+    let j = ok("wheel = gear(24, 2mm, 12mm)\nhub = cylinder(12mm, 10mm).move(0, 11mm, 0)\nbody = (wheel + hub) - cylinder(5mm, 40mm) - box(3mm, 40mm, 2.5mm).move(0, 0, 5.25mm) - cylinder(2mm, 12mm).rotate(0, 0, 90).move(8mm, 11mm, 0)\ng = body.chamfer(0.5mm, edges: [top, bottom])\nexport g");
+    assert!(t.elapsed().as_secs_f64() < 5.0, "took {:?}", t.elapsed());
+    assert_eq!(j["check"]["closed_parts"], 1, "{}", j["check"]);
+    assert!(j["triangles"].as_u64().unwrap() < 6000, "{}", j["triangles"]);
+    // union() keeps its basic shapes, so it can be chamfered (it could not before)
+    let j = ok("u = union(box(40mm, 10mm, 40mm), cylinder(8mm, 20mm).move(0, 10mm, 0)).chamfer(1mm, edges: top)\nexport u");
+    assert_eq!(j["check"]["closed_parts"], 1, "{}", j["check"]);
+    // a plate with two holes: rounded top edges, corners and hole rims, closed
+    let j = ok("p = (box(60mm, 8mm, 40mm) - cylinder(4mm, 20mm).move(15mm, 0, 0) - cylinder(4mm, 20mm).move(-15mm, 0, 0)).fillet(2mm, edges: [top, y])\nexport p");
+    assert_eq!(j["check"]["closed_parts"], 1, "{}", j["check"]);
+}
+
+#[test]
+fn cuts_give_one_closed_solid() {
+    // shapes added with + and then cut become one closed solid (no open edges)
+    let j = ok("a = (gear(24, 2mm, 12mm) + cylinder(12mm, 10mm).move(0, 11mm, 0)) - cylinder(5mm, 40mm)\nexport a");
+    assert_eq!(j["check"]["closed_parts"], 1, "{}", j["check"]);
+    assert_eq!(j["check"]["parts"], 1, "{}", j["check"]);
+}
+
+#[test]
+fn stl_and_3mf() {
+    let src = "a = (box(20mm, 10mm, 20mm) - cylinder(4mm, 20mm)).mat(metal(#888888))\nexport a";
+    let r = build(src, BuildOpts { stl: true, threemf: true, ..BuildOpts::default() });
+    let stl = r.stl.unwrap();
+    let n = u32::from_le_bytes(stl[80..84].try_into().unwrap()) as usize;
+    assert!(n > 12 && stl.len() == 84 + 50 * n);
+    let z = r.threemf.unwrap();
+    assert!(z.starts_with(b"PK\x03\x04") && z.windows(16).any(|w| w == b"3D/3dmodel.model"));
+}

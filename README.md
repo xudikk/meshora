@@ -82,7 +82,9 @@ and error messages that point to the line and suggest the fix (`unknown method '
   Blender. Exact copies are stored once and placed by their node, so five casters cost one.
 - **Drawings and CAD:** `--svg` writes an A3 drawing (front, top, side and iso views, hidden lines
   removed, sizes in mm); `--step` writes a STEP assembly with one named solid per part for
-  FreeCAD, Fusion 360, SolidWorks or Onshape.
+  FreeCAD, Fusion 360, SolidWorks or Onshape. `--stl` and `--3mf` write 3D-printing files (millimeters,
+  Z up, 3MF with one named object per part). Cuts and `union()` are robust booleans, so a part
+  made with `-` is always one closed solid.
 - **Web profile:** `--web` writes about half the size for three.js (16-bit geometry, meshopt
   compression, see-through glass); `--lod 2` adds two low-detail files; `--merge` makes one mesh
   so many copies render with one draw call per material. Godot keeps the full profile.
@@ -96,6 +98,25 @@ and error messages that point to the line and suggest the fix (`unknown method '
 | PC case with fans and glass | 433 KB | 290 KB | 116 KB |
 
 In 0.3 the gaming chair was 1,178 KB (full) with 33,630 triangles; in 0.1.0 it was 4.9 MB.
+
+### Speed, memory and CAD (0.8)
+
+Measured with `tools/bench.py` on the same 4-core Linux machine (best of 3; first build of a
+model in brackets, before the texture cache has it). CI runs the same script on every push.
+
+| | Meshora 0.7 | Meshora 0.8 | Sculta 0.4.7 (npm) |
+|---|---|---|---|
+| Start-up (`--help`) | 3 ms, 10 MB | 2.4 ms, 10 MB | 73 ms, 46 MB |
+| Gear with hub, bore, keyway, set screw, 0.5 mm chamfers | 21.2 s, 405 MB | 0.30 s (0.66 s), 31 MB | 0.45 s, 121 MB |
+| Gear triangles / closed | 8,042 / yes | 4,022 / yes | 3,106 / yes |
+| Gear file, full (web) | 744 KB (193 KB) | 414 KB (83 KB) | 106 KB |
+| Gaming chair | 1.7 s, 147 MB | 1.15 s (1.4 s), 63 MB | 0.33 s, 137 MB |
+| Bolt, nut and washer | 0.48 s | 0.08 s (0.24 s), 15 MB, 3 closed | |
+
+Meshora files carry PBR textures (Sculta's have none), which is most of the full-profile size;
+the web profile is smaller than Sculta's file. The chair is built from soft cushions (`blend`),
+which still takes Meshora longer than Sculta's box-and-cylinder chair. Sculta's own figures for
+its native build (15-26 ms, 6-14 MB) were not measured here; its npm package was.
 
 ### Same chair: Meshora, Sculta and Blender
 
@@ -211,6 +232,10 @@ with large spheres take close to a second. Planned: KTX2 textures, a WASM build.
 Free for any use, including commercial: dual-licensed under either of
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 Models you create with Meshora are entirely yours.
+
+Meshora uses [boolmesh](https://crates.io/crates/boolmesh) for its mesh booleans, which is under
+the MPL-2.0 (file-level copyleft: changes to boolmesh's own files stay MPL-2.0; Meshora's code and
+your models are not affected).
 
 The built-in font is derived from Inter (SIL Open Font License 1.1, see
 [src/font/OFL.txt](src/font/OFL.txt)). The photo textures in `textures/` are CC0 scans from [ambientCG](https://ambientcg.com)

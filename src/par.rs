@@ -19,3 +19,29 @@ pub fn chunks<T: Send>(data: &mut [T], f: impl Fn(usize, &mut [T]) + Sync) {
         });
     }
 }
+
+/// Stopwatch that also compiles on WebAssembly (where it always reads 0).
+pub struct Tick {
+    #[cfg(not(target_arch = "wasm32"))]
+    t: std::time::Instant,
+}
+
+impl Tick {
+    pub fn now() -> Tick {
+        Tick {
+            #[cfg(not(target_arch = "wasm32"))]
+            t: std::time::Instant::now(),
+        }
+    }
+    /// milliseconds since `now()`
+    pub fn ms(&self) -> f64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.t.elapsed().as_secs_f64() * 1000.0
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0.0
+        }
+    }
+}

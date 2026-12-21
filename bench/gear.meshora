@@ -1,0 +1,12 @@
+// Steel spur gear: 24 teeth, module 2mm, face 12mm, hub 24x10mm, bore 10mm + keyway, set-screw hole
+set name = "gear"
+set quality = high
+steel = metal(#b4b6ba, metal: 1, rough: 0.35)
+wheel = gear(24, 2mm, 12mm, angle: 20)
+hub = cylinder(12mm, 10mm).move(0, 11mm, 0)
+bore = cylinder(5mm, 40mm)
+key = box(3mm, 40mm, 2.5mm).move(0, 0, 5.25mm)
+screw = cylinder(2mm, 12mm).rotate(0, 0, 90).move(8mm, 11mm, 0)
+body = (wheel + hub) - bore - key - screw
+gearpart = body.chamfer(0.5mm, edges: [top, bottom]).mat(steel).ground()
+export gearpart

@@ -21,3 +21,27 @@ jobs:
           working-directory: bindings/python
           command: build
           args: --release
+
+  bench:
+    # start-up, build time, memory, file size and triangles on a fixed set, with Sculta
+    # (npm) alongside; numbers that got clearly worse than bench/baseline.json show as warnings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Sculta for comparison
+        continue-on-error: true
+        run: mkdir -p /tmp/sc && cd /tmp/sc && npm init -y >/dev/null && npm install sculta-3d@0.4.7
+      - name: Benchmark
+        run: |
+          S=""
+          if [ -x /tmp/sc/node_modules/.bin/sculta ]; then S="--sculta /tmp/sc/node_modules/.bin/sculta"; fi
+          python3 tools/bench.py $S --out bench/latest.json --baseline bench/baseline.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench
+          path: bench/latest.json

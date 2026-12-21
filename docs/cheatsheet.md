@@ -4,7 +4,7 @@ Shapes: box(w,h,d, round:r) sphere(r) cylinder(r,h, top:r2, round:r) cone(r,h) t
 Points (2D, XY plane): rect(w,h, round:r) circle(r) ngon(n,r) arc(r,from,to) spline([[x,y],...]) or [[x,y],...]
 Methods: .move(x,y,z) .rotate(x,y,z) (degrees; rotate first, then move) .scale(s) .mirror(x) (adds mirrored copy) .array(n,dx,dy,dz) .radial(n) .mat(m) .grain(y) .bend(deg) .taper(s) .ground()
 Mechanical (axis Y, closed solids for 3D printing): gear(teeth, m: 2mm, thick, hole: 8mm, helix: 20) thread(d, h) bolt(8mm, 30mm, head: hex|socket) nut(8mm, clear: 0.2mm) washer(8mm). Gears mesh at distance m*(z1+z2)/2.
-Combine: a + b (group) | a - b (cut) | a & b (overlap) | .fillet(2mm) rounds all edges of shapes, cuts and gears; .fillet(2mm, edges: top) or .chamfer(1mm, edges: [top, y]) only those (top/bottom/left/right/front/back = edges of that face, x/y/z = edges along it), the rest stay sharp. Math: + - * / % (remainder)
+Combine: a + b (group) | a - b (cut, one closed solid) | a & b (overlap) | union(a, b) (one solid) | .fillet(2mm) rounds all edges of shapes, cuts and gears; .fillet(2mm, edges: top) or .chamfer(1mm, edges: [top, y]) only those (top/bottom/left/right/front/back = edges of that face, x/y/z = edges along it), the rest stay sharp. Math: + - * / % (remainder)
 blend(a, b, ..., r: 2cm, cut: c) melts basic shapes into ONE smooth surface with soft fillets of radius r where they touch; each area keeps its part's material with a clean border. cut: shapes carved out softly (grooves, slots). .blend(r) melts the parts of one shape.
 Loops: row = for i in 12: bag(i * 0.5, 0) (also for i in 2..8 = 2 to 7, for a in [0, 45, 90], range(0, 1, 0.25); each round is its own part; the body may go on the next line).
 Own shapes: bag(x, z, a: 0) = cushion(0.5, 0.14, 0.3).rotate(0, a, 0).move(x, 0.07, z), then bag(1, 0, a: 15).
@@ -26,4 +26,4 @@ back = back.rotate(-10, 0, 0).move(0, 0.92, -0.24)
 export seat, back
 
 Each named shape (and each mirror/array/radial copy) is its own mesh in the .glb: name pieces you want to edit on their own.
-Check a build: meshora build chair.meshora -o chair.glb --preview chair.png (prints size, triangles, warnings and a self-check: floating, overlapping or hidden parts, each with the move that fixes it; --svg/--step add a drawing and a CAD file). meshora check chair.meshora also writes front/side/top/iso views. Errors name the line and the fix.
+Check a build: meshora build chair.meshora -o chair.glb --preview chair.png (prints size, triangles, warnings and a self-check: floating, overlapping or hidden parts, each with the move that fixes it; --svg/--step/--stl/--3mf add a drawing, a CAD file and 3D-print files). meshora check chair.meshora also writes front/side/top/iso views. Errors name the line and the fix.

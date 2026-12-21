@@ -1,0 +1,34 @@
+# Gaming chair, Z-up, meters, front = -Y
+def leather(m) = m | mat("leather", color=(0.03,0.03,0.035), roughness=0.6)
+def red(m) = m | mat("red", color=(0.75,0.04,0.05), roughness=0.55)
+def chrome(m) = m | mat("chrome", color=(0.9,0.9,0.92), metallic=1.0, roughness=0.15)
+def plastic(m) = m | mat("plastic", color=(0.05,0.05,0.05), roughness=0.4)
+
+# --- base ---
+hub = chrome(cyl(0.055, 0.07, z0=0.07))
+spokes = chrome([box(0.31, 0.05, 0.035, at=(0.17*cos(i*72*pi/180), 0.17*sin(i*72*pi/180), 0.095), rot=(0,0,i*72)) for i in range(5)])
+forks = plastic([cyl(0.018, 0.05, at=(0.32*cos(i*72*pi/180), 0.32*sin(i*72*pi/180), 0.065)) for i in range(5)])
+wheels = plastic([cyl(0.032, 0.03, axis=x, at=(0.33*cos(i*72*pi/180), 0.33*sin(i*72*pi/180), 0.032)) for i in range(5)])
+gas = chrome(cyl(0.022, 0.30, z0=0.12))
+gas_cover = plastic(cyl(0.034, 0.11, z0=0.13))
+mech = plastic(box(0.26, 0.26, 0.04, z0=0.37))
+
+# --- seat ---
+seat = leather(box(0.50, 0.50, 0.10, z0=0.40) | bevel(all, 0.025))
+bolsters = leather([box(0.08, 0.50, 0.07, at=(s*0.235, 0, 0.51)) | bevel(all, 0.02) for s in [-1, 1]])
+seat_panel = red(box(0.28, 0.44, 0.012, z0=0.497))
+bolster_stripes = red([box(0.015, 0.46, 0.005, at=(s*0.235, 0, 0.5465)) for s in [-1, 1]])
+
+# --- backrest (local, pivot at back of seat), reclined 12 deg ---
+def back(m) = m | rot(-12,0,0) | move(0, 0.24, 0.50)
+back_pad = leather(back(box(0.50, 0.10, 0.80, at=(0, 0, 0.43)) | bevel(all, 0.03)))
+back_wings = leather(back([box(0.08, 0.15, 0.62, at=(s*0.26, -0.03, 0.37)) | bevel(all, 0.025) for s in [-1, 1]]))
+back_panel = red(back(box(0.28, 0.012, 0.66, at=(0, -0.055, 0.42))))
+wing_stripes = red(back([box(0.012, 0.005, 0.56, at=(s*0.26, -0.105, 0.37)) for s in [-1, 1]]))
+headrest = leather(back(box(0.27, 0.08, 0.13, at=(0, -0.10, 0.72)) | bevel(all, 0.035)))
+lumbar = leather(back(box(0.32, 0.08, 0.13, at=(0, -0.10, 0.17)) | bevel(all, 0.035)))
+
+# --- armrests ---
+arm_posts = plastic([box(0.04, 0.06, 0.20, at=(s*0.30, 0.02, 0.52)) for s in [-1, 1]])
+arm_brackets = plastic([box(0.07, 0.05, 0.03, at=(s*0.27, 0.02, 0.43)) for s in [-1, 1]])
+arm_pads = leather([box(0.09, 0.26, 0.035, at=(s*0.30, 0.0, 0.635)) | bevel(all, 0.012) for s in [-1, 1]])

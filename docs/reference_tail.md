@@ -71,6 +71,13 @@ with `save`) also writes:
   colour of each part's main material. Opens in FreeCAD, Fusion 360, SolidWorks, Onshape and
   other CAD programs. The faces are the model's facets (no curved CAD surfaces).
 
+## 3D printing (STL, 3MF)
+
+`--stl part.stl` writes a binary STL and `--3mf part.3mf` a 3MF file (one named object per
+part, base colours), both in millimeters with Z up, ready for a slicer (MCP: `stl: true`,
+`3mf: true` with `save`). Cuts and `union()` are robust booleans, so a part made with `-` is one
+closed solid.
+
 ## File size
 
 Models keep positions, normals, texture coordinates and dirt colours; tangents are left out

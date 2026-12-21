@@ -102,6 +102,8 @@ plate = (box(60mm, 6mm, 40mm) - cylinder(4.5mm, 10mm).move(20mm, 0, 0)).fillet(1
   Works on boxes, cylinders, tubes, extrusions, gears and their cuts; outline corners of an
   extrusion are rounded with `rect(w, h, round: r)` instead. Calls can be chained:
   `box(...).chamfer(2mm, edges: top).fillet(4mm, edges: y)`.
+  Boxes, cylinders, tubes, extrusions and gears joined with `+` or `union()` and cut with `-`
+  get exact rounds and chamfers (fast, few triangles); other shapes are meshed from a field.
 - The self-check notes parts that are not closed solids ("for 3D printing: ...").
 - `--step part.step` writes cylinders, cones, spheres and tori as true curved CAD surfaces when
   the part is exactly that shape; other parts are exact flat-faceted solids.
@@ -284,6 +286,13 @@ with `save`) also writes:
   (or a surface model if the part is open), flat faces merged into polygons, millimeters, and the
   colour of each part's main material. Opens in FreeCAD, Fusion 360, SolidWorks, Onshape and
   other CAD programs. The faces are the model's facets (no curved CAD surfaces).
+
+## 3D printing (STL, 3MF)
+
+`--stl part.stl` writes a binary STL and `--3mf part.3mf` a 3MF file (one named object per
+part, base colours), both in millimeters with Z up, ready for a slicer (MCP: `stl: true`,
+`3mf: true` with `save`). Cuts and `union()` are robust booleans, so a part made with `-` is one
+closed solid.
 
 ## File size
 

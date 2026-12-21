@@ -1,0 +1,77 @@
+{
+ "date": "2026-12-21",
+ "tools": {
+  "meshora": {
+   "startup": {
+    "ms": 2.4,
+    "mb": 10.2
+   },
+   "simple": {
+    "ms": 5.7,
+    "mb": 10.2
+   },
+   "chair": {
+    "ms": 1153.7,
+    "cold_ms": 1422.5,
+    "mb": 63.1,
+    "closed": "30/30",
+    "kb": 234.1,
+    "stored_tris": 3796,
+    "tris": 5328,
+    "meshes": 18,
+    "images": 9,
+    "web_kb": 116.6
+   },
+   "gear": {
+    "ms": 301.9,
+    "cold_ms": 662.4,
+    "mb": 31.0,
+    "closed": "1/1",
+    "kb": 414.2,
+    "stored_tris": 4022,
+    "tris": 4022,
+    "meshes": 1,
+    "images": 3,
+    "web_kb": 82.7
+   },
+   "bolt_nut": {
+    "ms": 79.4,
+    "cold_ms": 236.0,
+    "mb": 14.7,
+    "closed": "3/3",
+    "kb": 183.2,
+    "stored_tris": 3694,
+    "tris": 3694,
+    "meshes": 3,
+    "images": 3,
+    "web_kb": 64.1
+   }
+  },
+  "sculta": {
+   "startup": {
+    "ms": 72.7,
+    "mb": 46.3
+   },
+   "chair": {
+    "ms": 332.2,
+    "mb": 136.9,
+    "closed": "20/20",
+    "kb": 96.9,
+    "stored_tris": 2172,
+    "tris": 2296,
+    "meshes": 19,
+    "images": 0
+   },
+   "gear": {
+    "ms": 446.7,
+    "mb": 121.4,
+    "closed": "1/1",
+    "kb": 105.8,
+    "stored_tris": 3106,
+    "tris": 3106,
+    "meshes": 1,
+    "images": 0
+   }
+  }
+ }
+}

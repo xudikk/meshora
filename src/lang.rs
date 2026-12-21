@@ -1936,12 +1936,21 @@ impl Ctx {
             Some(c) if c > 0.0 => c.max(ext / 600.0),
             _ => (ext / (110.0 * detail)).min(thin / 2.5).max(ext / (320.0 * detail)).max(0.0005),
         };
+        let dbg = std::env::var_os("MESHORA_DEBUG").is_some();
+        let t0 = crate::par::Tick::now();
         let mut m = crate::sdf::mesh(&f, h, 1);
+        let t1 = t0.ms();
         crate::sdf::paint(&f, &mut m);
+        let t2 = t0.ms();
+        let n0 = m.tris.len();
         if m.tris.len() > 2000 {
             m = crate::optimize::simplify(&m, 0.08, h * tol);
         }
+        let t3 = t0.ms();
         crate::sdf::finish(&f, &mut m, h, 1);
+        if dbg {
+            eprintln!("blend: cell {:.1} mm, mesh {t1:.0} ms ({n0} tris), paint {:.0} ms, simplify {:.0} ms ({} tris), finish {:.0} ms", h * 1000.0, t2 - t1, t3 - t2, m.tris.len(), t0.ms() - t3);
+        }
         let mut out = Mesh::new();
         out.tris = m.tris;
         out.pieces = vec![Piece::new(Shape::Blend(std::sync::Arc::new(f)))];

@@ -1,0 +1,7 @@
+// M8 hex bolt, 30 mm, with a nut and a washer: fasteners test
+set name = "bolt_nut"
+steel = metal(#a9abb0, metal: 1, rough: 0.4)
+b = bolt(8mm, 30mm, head: hex).mat(steel)
+w = washer(8mm).move(0, 12mm, 0).mat(steel)
+n = nut(8mm).move(0, 4mm, 0).mat(steel)
+export b, w, n

@@ -313,6 +313,7 @@ pub fn simplify(m: &Mesh, ratio: f64, max_err: f64) -> Mesh {
 /// `strict`: also refuse collapses that tilt a face more than about 35 degrees away from
 /// the smooth normals it carries (keeps the shading of a compacted mesh unchanged).
 pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
+    let tm = crate::par::Tick::now();
     let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
     let mut pos: Vec<V3> = Vec::new();
     let mut tris: Vec<[usize; 3]> = Vec::new();
@@ -351,20 +352,30 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
         }
     }
     // edges on a border or between materials keep their place: add a steep plane along them
-    let mut edge_tris: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    // (edge, triangle) pairs sorted by edge: each run is one edge and its triangles
+    let mut et: Vec<((usize, usize), usize)> = Vec::with_capacity(tris.len() * 3);
     for (ti, t) in tris.iter().enumerate() {
         if !alive[ti] {
             continue;
         }
         for k in 0..3 {
             let (a, b) = (t[k], t[(k + 1) % 3]);
-            edge_tris.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(ti);
+            et.push((if a < b { (a, b) } else { (b, a) }, ti));
         }
     }
-    let mut border_keys: Vec<&(usize, usize)> = edge_tris.keys().collect();
-    border_keys.sort_unstable();
-    for &(a, b) in border_keys {
-        let ts = &edge_tris[&(a, b)];
+    et.sort_unstable();
+    let mut runs: Vec<((usize, usize), std::ops::Range<usize>)> = Vec::with_capacity(et.len() / 2 + 1);
+    let mut i0 = 0;
+    for i in 1..=et.len() {
+        if i == et.len() || et[i].0 != et[i0].0 {
+            runs.push((et[i0].0, i0..i));
+            i0 = i;
+        }
+    }
+    for ((a, b), rg) in &runs {
+        let (a, b) = (*a, *b);
+        let ts: Vec<usize> = et[rg.clone()].iter().map(|x| x.1).collect();
+        let ts = &ts;
         let border = ts.len() == 1 || ts.iter().any(|&t| m.tris[t].mat != m.tris[ts[0]].mat);
         if !border {
             continue;
@@ -382,19 +393,25 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
     }
     let mut ver = vec![0u32; nv];
     let mut dead = vec![false; nv];
-    let mut heap = std::collections::BinaryHeap::new();
+    let mut heap: std::collections::BinaryHeap<Cand>;
     let push = |heap: &mut std::collections::BinaryHeap<Cand>, q: &[Quadric], ver: &[u32], u: usize, v: usize| {
         let mut qq = q[u];
         qadd(&mut qq, &q[v]);
         heap.push(Cand(qerr(&qq, pos[v]), u, v, ver[u], ver[v]));
     };
     // sorted so equal costs always collapse in the same order (same script, same file)
-    let mut keys: Vec<(usize, usize)> = edge_tris.keys().copied().collect();
-    keys.sort_unstable();
-    for &(a, b) in &keys {
-        push(&mut heap, &q, &ver, a, b);
-        push(&mut heap, &q, &ver, b, a);
+    {
+        let mut init: Vec<Cand> = Vec::with_capacity(runs.len() * 2);
+        for ((a, b), _) in &runs {
+            for (u, v) in [(*a, *b), (*b, *a)] {
+                let mut qq = q[u];
+                qadd(&mut qq, &q[v]);
+                init.push(Cand(qerr(&qq, pos[v]), u, v, ver[u], ver[v]));
+            }
+        }
+        heap = std::collections::BinaryHeap::from(init);
     }
+    let t_setup = tm.ms();
     let mut live = alive.iter().filter(|&&a| a).count();
     let target = ((live as f64) * ratio).ceil() as usize;
     let max_cost = max_err * max_err;
@@ -403,8 +420,12 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
         if dead[u] || dead[v] || ver[u] != vu || ver[v] != vv {
             continue;
         }
+        // very busy vertices make every later collapse slow and give slivers: skip
+        if vt[u].len() + vt[v].len() > 40 {
+            continue;
+        }
         // the quadric is area weighted: compare against the error over the touched area
-        let area: f64 = vt[u].iter().filter(|&&t| alive[t]).map(|&t| (pos[tris[t][1]] - pos[tris[t][0]]).cross(pos[tris[t][2]] - pos[tris[t][0]]).len() * 0.5).sum::<f64>().max(1e-12);
+        let area: f64 = if cost <= 1e-300 { 1.0 } else { vt[u].iter().filter(|&&t| alive[t]).map(|&t| (pos[tris[t][1]] - pos[tris[t][0]]).cross(pos[tris[t][2]] - pos[tris[t][0]]).len() * 0.5).sum::<f64>().max(1e-12) };
         if cost / area > max_cost {
             continue;
         }
@@ -414,9 +435,11 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
             if !alive[t] || tris[t].contains(&v) {
                 continue;
             }
-            let p: Vec<V3> = tris[t].iter().map(|&x| pos[x]).collect();
+            let tt = tris[t];
+            let p = [pos[tt[0]], pos[tt[1]], pos[tt[2]]];
             let n0 = (p[1] - p[0]).cross(p[2] - p[0]);
-            let r: Vec<V3> = tris[t].iter().map(|&x| if x == u { pos[v] } else { pos[x] }).collect();
+            let rr = |x: usize| if x == u { pos[v] } else { pos[x] };
+            let r = [rr(tt[0]), rr(tt[1]), rr(tt[2])];
             let n1 = (r[1] - r[0]).cross(r[2] - r[0]);
             if n1.len() < 1e-12 || n0.norm().dot(n1.norm()) < 0.3 {
                 ok = false;
@@ -464,6 +487,9 @@ pub fn simplify_with(m: &Mesh, ratio: f64, max_err: f64, strict: bool) -> Mesh {
             push(&mut heap, &q, &ver, v, w);
             push(&mut heap, &q, &ver, w, v);
         }
+    }
+    if std::env::var_os("MESHORA_DEBUG").is_some() {
+        eprintln!("  simplify: setup {t_setup:.0} ms, collapses {:.0} ms", tm.ms() - t_setup);
     }
     // corners that moved onto another vertex take that vertex's normal, dirt and texture
     // coordinate when they are close (so the exporter can share one vertex between them)
