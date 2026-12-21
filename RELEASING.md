@@ -6,6 +6,10 @@
 2. Push to `main`, then publish a GitHub Release with the tag `vX.Y.Z`.
 3. The Release workflow tests the code, attaches binaries for Linux, macOS and Windows, and
    publishes to crates.io, PyPI and npm.
+4. If a job failed (for example a runner image was retired), fix the workflow on `main`, then
+   run it by hand: Actions > Release > Run workflow, with the tag (`vX.Y.Z`) and only the jobs
+   still missing (`binaries`, `crates`, `pypi`, `npm`). Registries refuse a version twice, so
+   leave out the ones already published.
 
 ## One-time setup (owner only)
 
