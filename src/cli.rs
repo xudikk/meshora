@@ -19,7 +19,10 @@ usage:
                 [--web] [--lod N] [--merge]   web: smaller file for three.js; lod: also write N
                 lower-detail copies; merge: one mesh, one draw call per material
                 [--svg drawing.svg] [--step part.step]   technical drawing / CAD file (mm)
-  meshora check <script.meshora | -> [--json]   parse + evaluate, print stats or the first error
+  meshora check <script.meshora | -> [--json] [--preview views.png] [--no-image]
+                self-check: stats, then parts that float, overlap exactly, hide inside others
+                or go below the floor (each with the fix), 3D-printing notes; writes a
+                front/side/top/iso image (default <script>.check.png)
   (use - to read the script from stdin; --json prints one machine-readable line)
   meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid]
   meshora docs [--short]                   language reference (--short: one-screen cheat sheet)
@@ -45,6 +48,7 @@ pub fn run(args: Vec<String>) {
     let mut o = BuildOpts::default();
     let mut json_out = false;
     let mut short = false;
+    let mut no_image = false;
     let mut i = 1;
     while i < args.len() {
         let a = args[i].as_str();
@@ -71,6 +75,7 @@ pub fn run(args: Vec<String>) {
             "--lod" => o.lods = Some(val().parse().unwrap_or(2)),
             "--json" => json_out = true,
             "--short" => short = true,
+            "--no-image" => no_image = true,
             "-" => input = Some("-".into()),
             "--size" => {
                 let v = val();
@@ -114,11 +119,20 @@ pub fn run(args: Vec<String>) {
         "check" => {
             let path = input.unwrap_or_else(|| usage());
             let src = read(&path);
-            let r = build(&src, BuildOpts { glb: false, preview: false, ..BuildOpts::default() });
+            let img = if no_image { None } else { Some(preview.clone().unwrap_or_else(|| if path == "-" { "model.check.png".into() } else { Path::new(&path).with_extension("check.png").display().to_string() })) };
+            let r = build(&src, BuildOpts { glb: false, preview: img.is_some(), grid: true, width: 1200, height: 900, ..BuildOpts::default() });
+            let mut js = r.json.clone();
+            if let (Some(p), Some(png)) = (&img, &r.png) {
+                write(Path::new(p), png);
+                js["image"] = serde_json::json!(p);
+            }
             if json_out {
-                sayln!("{}", r.json);
+                sayln!("{js}");
             } else {
                 say!("{}", r.report);
+                if let (Some(p), true) = (&img, r.ok) {
+                    sayln!("views: {p} (front, side, top, iso)");
+                }
             }
             std::process::exit(if r.ok { 0 } else { 1 });
         }

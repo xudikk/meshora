@@ -1,5 +1,6 @@
 //! MCP server over stdio (JSON-RPC 2.0, one message per line).
-//! Two tools: `meshora` (build + preview in one call) and `meshora_docs` (full reference).
+//! Tools: `meshora` (build + preview in one call), `meshora_check` (problems + 4 views)
+//! and `meshora_docs` (full reference).
 use crate::{build, docs, render, BuildOpts};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -23,6 +24,14 @@ fn tools() -> Value {
             }, "required": ["script"]}
         },
         {
+            "name": "meshora_check",
+            "description": "Check a Meshora script before saving: lists parts that float, sit in the same place, hide inside others or go below the floor, each with the move that fixes it, plus 3D-printing notes, and returns front, side, top and iso views in one image. The meshora tool also prints these problems; use this one to look at the model from all sides.",
+            "inputSchema": {"type": "object", "properties": {
+                "script": {"type": "string"},
+                "image": {"type": "boolean", "description": "return the 4-view image, default true"}
+            }, "required": ["script"]}
+        },
+        {
             "name": "meshora_docs",
             "description": "Full Meshora reference: every shape, method, material option and modeling tips.",
             "inputSchema": {"type": "object", "properties": {}}
@@ -37,6 +46,19 @@ fn text(s: String, is_error: bool) -> Value {
 fn call(name: &str, args: &Value) -> Value {
     match name {
         "meshora_docs" => text(docs::reference(), false),
+        "meshora_check" => {
+            let script = args["script"].as_str().unwrap_or("").to_string();
+            let want_png = args["image"].as_bool().unwrap_or(true);
+            let r = build(&script, BuildOpts { glb: false, preview: want_png, grid: true, width: 1000, height: 750, ..BuildOpts::default() });
+            if !r.ok {
+                return text(r.report, true);
+            }
+            let mut content = vec![json!({"type": "text", "text": r.report})];
+            if let Some(png) = r.png {
+                content.push(json!({"type": "image", "mimeType": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(png)}));
+            }
+            json!({"content": content, "isError": false})
+        }
         "meshora" => {
             let script = args["script"].as_str().unwrap_or("").to_string();
             let view_s = args["view"].as_str().unwrap_or("iso");
@@ -58,6 +80,7 @@ fn call(name: &str, args: &Value) -> Value {
                     merge: args["merge"].as_bool(),
                     svg: save.is_some() && args["svg"].as_bool().unwrap_or(false),
                     step: save.is_some() && args["step"].as_bool().unwrap_or(false),
+                    check: true,
                 },
             );
             if !r.ok {

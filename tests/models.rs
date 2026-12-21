@@ -277,3 +277,70 @@ fn own_shapes_with_parameters() {
     assert!(err("f(n) = f(n)\na = f(1)").contains("too deeply"));
     assert!(err("b(x) = box(x, x, x).mov(0, 1, 0)\n\na = b(1)").contains("inside b, used on line 3"));
 }
+
+#[test]
+fn mechanical_parts_are_closed_solids() {
+    let j = ok("g = gear(20, 2mm, 8mm, hole: 8mm)\nh = gear(16, 1.5mm, 10mm, hole: 5mm, helix: 20).move(0.05, 0, 0)\nb = bolt(8mm, 30mm).move(-0.04, 0, 0)\ns = bolt(6mm, 20mm, head: socket).move(-0.06, 0, 0)\nn = nut(8mm, clear: 0.2mm).move(0, 0, 0.04)\nw = washer(8mm).move(0, 0, -0.04)\nt = thread(5mm, 20mm).move(0.08, 0, 0)\nexport g, h, b, s, n, w, t");
+    assert_eq!(j["check"]["closed_parts"], 7, "{}", j["check"]);
+    // ISO sizes: M8 hex head 13 mm across flats, gear tip diameter m * (z + 2)
+    let j = ok("g = gear(20, 2mm, 8mm)\nexport g");
+    assert!((j["size_m"][0].as_f64().unwrap() - 0.044).abs() < 0.0005, "{}", j["size_m"]);
+    let j = ok("b = bolt(8mm, 30mm)\nexport b");
+    let s = &j["size_m"];
+    assert!((s[1].as_f64().unwrap() - (0.03 + 0.0052)).abs() < 0.0005, "{s}");
+    assert!(err("b = bolt(8, 30)\nexport b").contains("8mm"));
+    assert!(err("g = gear(20, 2, 8mm)\nexport g").contains("2mm"));
+}
+
+#[test]
+fn fillet_rounds_cuts() {
+    let j = ok("p = (box(40mm, 6mm, 30mm) - cylinder(4mm, 10mm)).fillet(1.5mm)\nexport p");
+    assert!(j["triangles"].as_u64().unwrap() > 300);
+    assert_eq!(j["check"]["closed_parts"], 1);
+    // a cut can now be melted with blend()
+    let r = build("a = box(0.2, 0.05, 0.2) - sphere(0.05)\nb = blend(a, box(0.05, 0.2, 0.05), r: 1cm)\nexport b", BuildOpts::default());
+    assert!(r.ok && !r.report.contains("added as it is"), "{}", r.report);
+    assert!(err("a = text(\"A\").fillet(1mm)\nexport a").contains("round:"));
+}
+
+#[test]
+fn self_check_finds_mistakes() {
+    let j = ok("desk = box(1, 0.04, 0.6).move(0, 0.72, 0)\nleg = box(0.05, 0.7, 0.05).move(0.4, 0.35, 0).mirror(x)\nlamp = sphere(0.1).move(0, 1.0, 0)\nexport desk, leg, lamp");
+    let p = j["check"]["problems"].to_string();
+    assert!(p.contains("'lamp' floats") && p.contains("away from 'desk'"), "{p}");
+    assert!(p.contains("(0, -0.16, 0)"), "the move that fixes it: {p}");
+    // mirror of a part centred on x = 0
+    let j = ok("a = box(0.1, 0.1, 0.1).ground()\nb = a.mirror(x)\nexport b");
+    assert!(j["check"]["problems"].to_string().contains("same place"), "{}", j["check"]);
+    // hidden inside
+    let j = ok("a = box(1, 1, 1).ground()\nb = sphere(0.1).move(0, 0.5, 0)\nexport a, b");
+    assert!(j["check"]["problems"].to_string().contains("'b' is hidden"), "{}", j["check"]);
+    // a good model passes
+    let j = ok("t = box(1, 0.04, 0.6).move(0, 0.72, 0)\nl = box(0.05, 0.7, 0.05).move(0.4, 0.35, 0).mirror(x)\nexport t, l");
+    assert_eq!(j["check"]["ok"], true, "{}", j["check"]);
+}
+
+#[test]
+fn modulo_operator() {
+    let j = ok("w = 7 % 3\nn = -1 % 4\nb = box(w, n, 1)\nexport b");
+    assert!((j["size_m"][0].as_f64().unwrap() - 1.0).abs() < 1e-9);
+    assert!((j["size_m"][1].as_f64().unwrap() - 3.0).abs() < 1e-9);
+    assert!(err("x = 1 % 0").contains("% by zero"));
+}
+
+#[test]
+fn errors_show_how_to_call() {
+    assert!(err("a = box(1, 2)\nexport a").contains("Use: box(w, h, d"));
+    assert!(err("a = box(1, 2, 3, 4, 5, 6, 7)\nexport a").contains("at most 5"));
+    assert!(err("a = cylinder(1, 2, rnd: 3)\nexport a").contains("Did you mean 'round'?"));
+}
+
+#[test]
+fn step_has_exact_curved_surfaces() {
+    let r = build("a = cylinder(5mm, 40mm)\nb = sphere(1cm).move(0.03, 0, 0)\nc = torus(12mm, 3mm).move(0, 0, 0.04)\nd = cylinder(8mm, 20mm, top: 4mm).move(-0.03, 0, 0)\ne = cylinder(5mm, 40mm) - box(2mm, 1, 2mm)\nexport a, b, c, d, e", BuildOpts { step: true, ..BuildOpts::default() });
+    let s = r.step.unwrap();
+    for k in ["CYLINDRICAL_SURFACE(", "SPHERICAL_SURFACE(", "TOROIDAL_SURFACE(", "CONICAL_SURFACE("] {
+        assert!(s.contains(k), "{k}");
+    }
+    assert_eq!(s.matches("CYLINDRICAL_SURFACE(").count(), 1, "a cut cylinder stays faceted");
+}

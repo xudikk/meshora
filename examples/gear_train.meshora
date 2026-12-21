@@ -1,0 +1,23 @@
+// Gear train on a bracket: two spur gears on M8 bolts, with washers and nuts.
+// Every part is a closed solid with ISO sizes, ready for a slicer (export --step for CAD).
+set name = "gear_train"
+steel = metal(#9aa3ad, rough: 0.35)
+brass = metal(#c9a227, rough: 0.3)
+dark  = metal(#34373c, rough: 0.5)
+foot  = rubber(#1c1c1c)
+
+// 6 mm plate with two 8.4 mm holes 30 mm apart (= 1.5mm * (24 + 16) / 2) and a slot; all edges rounded
+hole  = cylinder(4.2mm, 20mm)
+plate = (box(90mm, 6mm, 50mm) - hole.move(-15mm, 0, 0) - hole.move(15mm, 0, 0)
+  - box(16mm, 10mm, 6mm, round: 3mm).move(36mm, 0, 14mm)).fillet(1.5mm).move(0, 12.4mm, 0).mat(dark)
+
+feet  = cylinder(5mm, 9.4mm, round: 1mm).move(38mm, 4.7mm, 18mm).mirror(x).mirror(z).mat(foot)
+
+drive  = gear(24, 1.5mm, 8mm, hole: 8mm).move(-15mm, 21mm, 0).mat(brass)
+driven = gear(16, 1.5mm, 8mm, hole: 8mm).rotate(0, 180 / 16, 0).move(15mm, 21mm, 0).mat(steel)
+
+// bolt (tip on the floor, head on the gear), washer under the gear, nut under the plate
+bolts   = for x in [-15mm, 15mm]: bolt(8mm, 25mm, head: socket).ground().move(x, 0, 0).mat(steel)
+washers = for x in [-15mm, 15mm]: washer(8mm).move(x, 16.2mm, 0).mat(steel)
+nuts    = for x in [-15mm, 15mm]: nut(8mm).move(x, 6.2mm, 0).mat(steel)
+export plate, feet, drive, driven, bolts, washers, nuts

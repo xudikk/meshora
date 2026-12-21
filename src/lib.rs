@@ -8,6 +8,7 @@
 //! ```
 pub mod bake;
 pub mod cad;
+pub mod check;
 pub mod cli;
 pub mod csg;
 pub mod docs;
@@ -17,6 +18,7 @@ pub mod material;
 pub mod math;
 pub mod mcp;
 pub mod mesh;
+pub mod mech;
 pub mod meshopt;
 pub mod noise;
 pub mod optimize;
@@ -62,11 +64,13 @@ pub struct BuildOpts {
     pub svg: bool,
     /// also make a STEP file
     pub step: bool,
+    /// run the self-check (floating, overlapping, hidden parts, floor, holes)
+    pub check: bool,
 }
 
 impl Default for BuildOpts {
     fn default() -> Self {
-        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None, svg: false, step: false }
+        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None, svg: false, step: false, check: true }
     }
 }
 
@@ -125,6 +129,9 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
     // compact first, while every part is still closed (the CAD exports want solids)
     let compacted = optimize::compact(&mut scene.nodes, scene.compact);
+    let tc = Clock::start();
+    let checked = if o.check { Some(check::check(&scene)) } else { None };
+    let check_ms = tc.ms();
     let (mut svg, mut step) = (None, None);
     if o.svg || o.step {
         let cad = scene.clone_shallow();
@@ -206,6 +213,11 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     js["compacted"] = serde_json::json!(compacted);
     for w in &scene.warnings {
         report.push_str(&format!("warning: {w}\n"));
+    }
+    if let Some(c) = &checked {
+        report.push_str(&c.text());
+        js["check"] = c.json();
+        js["check"]["ms"] = serde_json::json!(check_ms.round());
     }
     let mut png = None;
     if o.preview {

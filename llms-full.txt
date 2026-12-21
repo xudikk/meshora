@@ -75,6 +75,38 @@ with a clean border, so a red stripe or a pillow inside the blend is part of the
 - `detail: 4mm` sets the grid size (default: fine enough for the thinnest part). Flat areas are
   simplified afterwards, so the file stays small.
 
+## Mechanical parts and 3D printing
+
+Gears, threads and fasteners are real, closed solids (watertight, ready to slice) with ISO sizes.
+Write sizes with units: `bolt(8mm, 30mm)` is an M8 x 30 bolt. Their axis is Y, like `cylinder`.
+
+```
+brass = metal(#c9a227, rough: 0.3)
+g1 = gear(20, 2mm, 8mm, hole: 8mm).mat(brass)
+g2 = gear(12, 2mm, 8mm, hole: 6mm).rotate(0, 15, 0).move(32mm, 0, 0)   // 2mm * (20 + 12) / 2
+b  = bolt(8mm, 30mm, head: socket).move(-30mm, 0, 0)
+n  = nut(8mm, clear: 0.2mm).move(-30mm, -12mm, 0)
+plate = (box(60mm, 6mm, 40mm) - cylinder(4.5mm, 10mm).move(20mm, 0, 0)).fillet(1.5mm)
+```
+
+- `gear(teeth, m, thick)`: m is the module (tooth size). Two gears mesh at center distance
+  `m * (z1 + z2) / 2`; turn the second gear by `180 / z2` degrees when z2 is even (`%` helps:
+  `180 / z2 * ((z2 + 1) % 2)`). `helix: 20` makes helical teeth. `clear: 0.1mm` gives printed gears play.
+- `.fillet(r)` rounds every edge of a shape made of basic shapes and cuts, including the rim of a
+  drilled hole and the inside corners of a slot.
+- The self-check notes parts that are not closed solids ("for 3D printing: ...").
+- `--step part.step` writes cylinders, cones, spheres and tori as true curved CAD surfaces when
+  the part is exactly that shape; other parts are exact flat-faceted solids.
+
+## Self-check
+
+Every build prints a check after the report: parts that float (with the move that makes them touch
+the nearest part), parts in exactly the same place (usually `.mirror(x)` of a part centered at
+x = 0), parts hidden inside another part, a model below or above the floor, inside-out faces, and
+parts that are not closed solids. `meshora check chair.meshora` also writes `chair.check.png` with
+front, side, top and iso views (MCP: the `meshora_check` tool returns that image), so you can look
+at the model from all sides and fix it without another try.
+
 ## Tips for good models
 
 - Avoid the "blocks stacked on blocks" look: soft and moulded objects are a `blend()` of a few
@@ -120,6 +152,11 @@ with a clean border, so a red stripe or a pillow inside the blend is part of the
 - `arc(r, from: 0, to: 90, seg: 12)`: 2D points on a circular arc (degrees)
 - `text("Hello", size: 0.1, depth: 0.01, align: center, spacing: 0, line: 1)`: letters and signs ($ € № ©, Latin with o' g', Cyrillic) centred on the origin facing +Z; size = capital height in m; depth 0 = flat decal; \n for a new line
 - `stitches(path, every: 7mm, length: 4mm, thick: 1.2mm, closed: 0)`: a row of short thread stitches along a path (2D paths lie in the XY plane): seams on seats, leather, bags
+- `gear(teeth, m, thick, hole: 0, angle: 20, helix: 0, clear: 0)`: involute spur gear along Y (m = module, e.g. 2mm; tip diameter m * (teeth + 2)); hole = bore diameter; helix = helical tooth angle in degrees; clear = thinner teeth for printed play. Two gears mesh at distance m * (z1 + z2) / 2; turn the second by 180 / z2 degrees when z2 is even
+- `thread(d, h, pitch: ISO)`: threaded rod (ISO metric profile, coarse pitch by default) along Y
+- `bolt(d, length, pitch: ISO, thread: auto, head: hex)`: ISO bolt along Y, head up: d = 8mm for M8, length under the head; head: hex or socket (Allen); thread = threaded length from the tip (default: all of a short bolt, 2d + 6 mm of a long one)
+- `nut(d, pitch: ISO, clear: 0, h: 0.8 d)`: hex nut with an inner thread; clear: 0.2mm widens it for a 3D-printed fit
+- `washer(d)`: flat washer for an M-d bolt (ISO 7089 sizes)
 - `blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)`: melt basic shapes into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly
 - `union(a, b, ...)`: true boolean union (removes hidden inner faces)
 - `group(a, b, ...)`: combine shapes without cutting (same as a + b)
@@ -146,6 +183,7 @@ with a clean border, so a red stripe or a pillow inside the blend is part of the
 - `.subdivide(levels: 1)`: smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes
 - `.ground()`: move so the lowest point sits on y = 0
 - `.center()`: move so the bounding box is centered on the origin
+- `.fillet(r, detail: auto)`: round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface
 
 ## Material presets
 

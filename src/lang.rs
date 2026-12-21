@@ -104,7 +104,7 @@ fn lex(src: &str) -> Result<Vec<Token>, Error> {
             let at = |k: usize| chars.get(k).copied().unwrap_or('\0');
             let next_dot = at(j) == '.' && !at(j + 1).is_ascii_digit();
             let next_op = matches!(at(j), '+' | '-' | '&' | '*') || (at(j) == '/' && at(j + 1) != '/');
-            let prev_op = matches!(out.last().map(|t| &t.t), Some(Tok::Sym('+' | '-' | '&' | ',' | '=' | '*' | '/' | ':')));
+            let prev_op = matches!(out.last().map(|t| &t.t), Some(Tok::Sym('+' | '-' | '&' | ',' | '=' | '*' | '/' | '%' | ':')));
             if next_dot || next_op || prev_op {
                 continue;
             }
@@ -181,7 +181,7 @@ fn lex(src: &str) -> Result<Vec<Token>, Error> {
             out.push(Token { t: Tok::DotDot, pos });
             continue;
         }
-        if "()[],:=.+-*/&".contains(c) {
+        if "()[],:=.+-*/%&".contains(c) {
             if c == '(' || c == '[' {
                 depth += 1;
             }
@@ -406,7 +406,7 @@ impl Parser {
     }
     fn mul(&mut self) -> Result<Node, Error> {
         let mut l = self.unary()?;
-        while let Tok::Sym(c @ ('*' | '/')) = *self.peek() {
+        while let Tok::Sym(c @ ('*' | '/' | '%')) = *self.peek() {
             let pos = self.pos();
             self.next();
             let r = self.unary()?;
@@ -653,6 +653,7 @@ const BUILTINS: &[&str] = &[
     "abs", "arc", "beam", "bezier", "blend", "box", "capsule", "circle", "cone", "cos", "cube", "cushion", "cylinder", "extrude", "group", "label", "lathe", "loft",
     "max", "melt", "min", "ngon", "pillow", "pipe", "plane", "polygon", "prism", "ramp", "rect", "revolve", "ring", "rod", "round", "sin", "sphere", "spline",
     "sqrt", "stitch", "stitches", "sweep", "text", "torus", "tube", "union", "wedge", "range", "for", "in", "export", "set", "pi",
+    "gear", "thread", "bolt", "screw", "nut", "washer",
 ];
 
 /// Most values a `for` loop or range() may produce.
@@ -695,6 +696,11 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("arc(r, from: 0, to: 90, seg: 12)", "2D points on a circular arc (degrees)"),
     ("text(\"Hello\", size: 0.1, depth: 0.01, align: center, spacing: 0, line: 1)", "letters and signs ($ € № ©, Latin with o' g', Cyrillic) centred on the origin facing +Z; size = capital height in m; depth 0 = flat decal; \\n for a new line"),
     ("stitches(path, every: 7mm, length: 4mm, thick: 1.2mm, closed: 0)", "a row of short thread stitches along a path (2D paths lie in the XY plane): seams on seats, leather, bags"),
+    ("gear(teeth, m, thick, hole: 0, angle: 20, helix: 0, clear: 0)", "involute spur gear along Y (m = module, e.g. 2mm; tip diameter m * (teeth + 2)); hole = bore diameter; helix = helical tooth angle in degrees; clear = thinner teeth for printed play. Two gears mesh at distance m * (z1 + z2) / 2; turn the second by 180 / z2 degrees when z2 is even"),
+    ("thread(d, h, pitch: ISO)", "threaded rod (ISO metric profile, coarse pitch by default) along Y"),
+    ("bolt(d, length, pitch: ISO, thread: auto, head: hex)", "ISO bolt along Y, head up: d = 8mm for M8, length under the head; head: hex or socket (Allen); thread = threaded length from the tip (default: all of a short bolt, 2d + 6 mm of a long one)"),
+    ("nut(d, pitch: ISO, clear: 0, h: 0.8 d)", "hex nut with an inner thread; clear: 0.2mm widens it for a 3D-printed fit"),
+    ("washer(d)", "flat washer for an M-d bolt (ISO 7089 sizes)"),
     ("blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)", "melt basic shapes into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly"),
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
@@ -721,17 +727,23 @@ pub const METHODS: &[(&str, &str)] = &[
     (".subdivide(levels: 1)", "smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes"),
     (".ground()", "move so the lowest point sits on y = 0"),
     (".center()", "move so the bounding box is centered on the origin"),
+    (".fillet(r, detail: auto)", "round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface"),
 ];
 
 fn suggest(name: &str, options: &[&str]) -> String {
-    let mut best = ("", usize::MAX);
+    // an option that holds the typed letters in order (rnd -> round) wins a tie
+    let subseq = |o: &str| {
+        let mut it = o.chars();
+        o.len() > name.len() && name.chars().all(|c| it.any(|x| x == c))
+    };
+    let mut best = ("", (usize::MAX, 1));
     for o in options {
-        let d = edit_distance(name, o);
-        if d < best.1 {
-            best = (o, d);
+        let key = (edit_distance(name, o), if subseq(o) { 0 } else { 1 });
+        if key < best.1 {
+            best = (o, key);
         }
     }
-    if best.1 <= 2.max(name.len() / 3) {
+    if best.1.0 <= 2.max(name.len() / 3) {
         format!(" Did you mean '{}'?", best.0)
     } else {
         String::new()
@@ -755,13 +767,67 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 const FN_NAMES: &[&str] = &[
     "box", "sphere", "cylinder", "cone", "tube", "torus", "capsule", "plane", "wedge", "prism", "extrude", "lathe", "rect", "circle", "ngon",
+    "gear", "thread", "bolt", "screw", "nut", "washer",
     "union", "group", "blend", "sweep", "loft", "spline", "bezier", "arc", "range", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
     "chrome", "concrete", "marble", "rubber", "glass", "neon", "emissive", "brick", "tiles",
 ];
 const METHOD_NAMES: &[&str] = &[
     "move", "at", "rotate", "scale", "mirror", "flip", "array", "radial", "mat", "paint", "grain", "smooth", "flat", "cut", "join", "keep",
-    "ground", "center", "subdivide", "blend",
+    "ground", "center", "subdivide", "blend", "fillet",
 ];
+
+/// How to call a built-in shape (shown with its errors) and how many values it takes in order.
+fn signature(name: &str) -> Option<(&'static str, usize)> {
+    Some(match name {
+        "box" | "cube" => ("box(w, h, d, round: r)", 5),
+        "sphere" => ("sphere(r)", 2),
+        "cylinder" => ("cylinder(r, h, top: r2, round: r)", 6),
+        "cone" => ("cone(r, h)", 3),
+        "tube" | "pipe" => ("tube(r, h, thick)", 4),
+        "torus" | "ring" => ("torus(r, thick)", 4),
+        "capsule" => ("capsule(r, h)", 3),
+        "cushion" | "pillow" => ("cushion(w, h, d, soft: 0.35)", 5),
+        "plane" => ("plane(w, d)", 2),
+        "wedge" | "ramp" => ("wedge(w, h, d)", 3),
+        "prism" => ("prism(sides, r, h)", 3),
+        "extrude" => ("extrude(points, depth, round: r)", 5),
+        "lathe" | "revolve" => ("lathe([[r, y], ...])", 4),
+        "rect" => ("rect(w, h, round: r)", 4),
+        "gear" => ("gear(teeth, m, thick, hole: d, helix: deg)", 7),
+        "thread" => ("thread(d, h, pitch: p)", 3),
+        "bolt" | "screw" => ("bolt(d, length, head: hex|socket)", 5),
+        "nut" => ("nut(d, clear: 0.2mm)", 4),
+        "washer" => ("washer(d)", 1),
+        _ => return None,
+    })
+}
+
+/// A cut keeps what it was made of, so it can still be blended and filleted.
+fn cut_pieces(a: &Mesh, b: &Mesh) -> Vec<crate::sdf::Piece> {
+    use crate::sdf::{Field, Piece};
+    if a.pieces.is_empty() || b.pieces.is_empty() {
+        return Vec::new();
+    }
+    vec![Piece::new(Shape::Blend(std::sync::Arc::new(Field::new(a.pieces.clone(), b.pieces.clone(), 0.0, 0.0))))]
+}
+
+/// The same piece with its convex edges rounded by r (world meters), looking inside cuts.
+fn round_piece(p: &crate::sdf::Piece, r: f64) -> crate::sdf::Piece {
+    use crate::sdf::{Field, Piece};
+    let rs = r / p.k.max(1e-9);
+    let shape = match &*p.shape {
+        Shape::Box { h, r: r0 } => Shape::Box { h: *h, r: r0.max(rs).min(h.x).min(h.y).min(h.z) },
+        Shape::Cyl { r1, r2, hh, round } if (r1 - r2).abs() < 1e-12 => Shape::Cyl { r1: *r1, r2: *r2, hh: *hh, round: round.max(rs).min(*r1).min(*hh) },
+        Shape::Extrude { poly, hd, round } => Shape::Extrude { poly: poly.clone(), hd: *hd, round: round.max(rs).min(*hd) },
+        Shape::Blend(f) => {
+            let add = f.add.iter().map(|q| round_piece(q, r * p.k)).collect();
+            let cut = f.cut.iter().map(|q| round_piece(q, r * p.k)).collect();
+            Shape::Blend(std::sync::Arc::new(Field::new(add, cut, f.k.max(rs), f.kc.max(rs))))
+        }
+        other => other.clone(),
+    };
+    Piece { shape: std::sync::Arc::new(shape), ..p.clone() }
+}
 
 /// Evaluated call arguments with positional + named lookup.
 struct Args {
@@ -946,6 +1012,18 @@ impl Ctx {
                     return self.call_user(name, &f, args, n.pos);
                 }
                 let a = self.eval_args(name, args, n.pos)?;
+                if let Some((sig, max)) = signature(name) {
+                    if a.pos.len() > max {
+                        return err(n.pos, format!("{name}: takes at most {max} values, got {}. Use: {sig}", a.pos.len()));
+                    }
+                    return self.call(name, a).map_err(|mut e| {
+                        if !e.msg.contains("Use:") && e.msg.starts_with(name) {
+                            let m = e.msg.trim_end();
+                            e.msg = if m.ends_with('.') || m.ends_with('?') { format!("{m} Use: {sig}") } else { format!("{m}. Use: {sig}") };
+                        }
+                        e
+                    });
+                }
                 self.call(name, a)
             }
             Expr::For(var, it, end, body) => {
@@ -1112,6 +1190,13 @@ impl Ctx {
             ('+', Value::Num(x), Value::Num(y)) => Ok(Value::Num(x + y)),
             ('-', Value::Num(x), Value::Num(y)) => Ok(Value::Num(x - y)),
             ('*', Value::Num(x), Value::Num(y)) => Ok(Value::Num(x * y)),
+            ('%', Value::Num(x), Value::Num(y)) => {
+                if *y == 0.0 {
+                    err(at, "% by zero (the right side of % must not be 0)")
+                } else {
+                    Ok(Value::Num(x.rem_euclid(*y)))
+                }
+            }
             ('/', Value::Num(x), Value::Num(y)) => {
                 if *y == 0.0 {
                     err(at, "division by zero")
@@ -1130,6 +1215,9 @@ impl Ctx {
                     }
                     _ => {
                         let mut r = if op == '-' { csg::subtract(&ma, &mb) } else { csg::intersect(&ma, &mb) };
+                        if op == '-' {
+                            r.pieces = cut_pieces(&ma, &mb);
+                        }
                         // faces made by the cutter belong to the part that was cut
                         let mut count: HashMap<u32, usize> = HashMap::new();
                         for t in &ma.tris {
@@ -1447,6 +1535,87 @@ impl Ctx {
                 let seg = a.num_or(4, "seg", 24.0)?.round().clamp(8.0, 96.0) as usize;
                 mesh(prim::cushion(w, h, d, soft, seg).with_shape(Shape::Super { a: v3(w / 2.0, h / 2.0, d / 2.0), e: soft.clamp(0.05, 1.0) }))
             }
+            "gear" => {
+                a.check_named(&["teeth", "m", "thick", "hole", "angle", "helix", "clear"])?;
+                let z = a.num(0, "teeth")?.round();
+                if !(4.0..=400.0).contains(&z) {
+                    return err(at, format!("gear: teeth must be 4 to 400, got {z}"));
+                }
+                let md = a.positive(1, "m")?;
+                let th = a.positive(2, "thick")?;
+                if md > 0.1 {
+                    return err(at, format!("gear: m (module) is in meters, got {md}; a 2 mm module is m: 2mm"));
+                }
+                let hole = a.num_or(3, "hole", 0.0)?;
+                let pa = a.num_or(4, "angle", 20.0)?.clamp(10.0, 35.0);
+                let helix = a.num_or(5, "helix", 0.0)?.clamp(-60.0, 60.0);
+                let clear = a.num_or(6, "clear", 0.0)?.max(0.0);
+                let rf = md * z / 2.0 - 1.25 * md;
+                if hole >= 2.0 * rf * 0.95 {
+                    return err(at, format!("gear: hole {:.1} mm is wider than the gear body ({:.1} mm)", hole * 1000.0, 2.0 * rf * 1000.0));
+                }
+                let mut g = crate::mech::gear(z as usize, md, th, hole, pa, helix, clear);
+                if helix.abs() < 1e-9 {
+                    use crate::sdf::{Field, Piece};
+                    let poly = crate::mech::gear_outline(z as usize, md, pa, clear);
+                    let mut body = Piece::new(Shape::Extrude { poly, hd: th / 2.0, round: 0.0 });
+                    body.inv = M4 { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0]] };
+                    g.pieces = if hole > 0.0 {
+                        let c = Piece::new(Shape::Cyl { r1: hole / 2.0, r2: hole / 2.0, hh: th, round: 0.0 });
+                        vec![Piece::new(Shape::Blend(std::sync::Arc::new(Field::new(vec![body], vec![c], 0.0, 0.0))))]
+                    } else {
+                        vec![body]
+                    };
+                }
+                mesh(g)
+            }
+            "thread" | "bolt" | "screw" | "nut" | "washer" => {
+                let d = a.positive(0, "d")?;
+                if d > 0.2 {
+                    return err(at, format!("{name}: d is in meters, got {d}; an M8 {name} is {name}(8mm{})", if name == "bolt" || name == "screw" || name == "thread" { ", 30mm" } else { "" }));
+                }
+                match name {
+                    "thread" => {
+                        a.check_named(&["d", "h", "pitch"])?;
+                        let h = a.positive(1, "h")?;
+                        let p = a.num_or(2, "pitch", crate::mech::coarse_pitch(d))?.max(d * 0.02);
+                        mesh(crate::mech::thread_rod(d, h, p))
+                    }
+                    "bolt" | "screw" => {
+                        a.check_named(&["d", "length", "pitch", "thread", "head"])?;
+                        let l = a.positive(1, "length")?;
+                        let p = a.num_or(2, "pitch", crate::mech::coarse_pitch(d))?.max(d * 0.02);
+                        // ISO 4014: thread length 2d + 6 mm, fully threaded when short
+                        let b = if l <= 2.0 * d + 0.012 { l } else { 2.0 * d + 0.006 };
+                        let b = a.num_or(3, "thread", b)?;
+                        let head = match a.get(4, "head") {
+                            None => crate::mech::Head::Hex,
+                            Some(Value::Sym(s)) | Some(Value::Str(s)) => match s.as_str() {
+                                "hex" => crate::mech::Head::Hex,
+                                "socket" | "allen" | "cap" => crate::mech::Head::Socket,
+                                _ => return err(at, format!("{name}: head must be hex or socket, got '{s}'")),
+                            },
+                            Some(v) => return err(at, format!("{name}: head must be hex or socket, got {}", v.kind())),
+                        };
+                        mesh(crate::mech::bolt(d, l, p, b, head))
+                    }
+                    "nut" => {
+                        a.check_named(&["d", "pitch", "clear", "h"])?;
+                        let p = a.num_or(1, "pitch", crate::mech::coarse_pitch(d))?.max(d * 0.02);
+                        let c = a.num_or(2, "clear", 0.0)?.max(0.0);
+                        let h = a.num_or(3, "h", 0.8 * d)?;
+                        mesh(crate::mech::nut(d, p, c, h))
+                    }
+                    _ => {
+                        a.check_named(&["d"])?;
+                        // ISO 7089: hole d + 0.4..1 mm, outside 2 d, thickness 0.2 d
+                        let (r_in, r_out, h) = (d / 2.0 + (0.0002 + d * 0.025), d, (0.2 * d).max(0.0003));
+                        let t = r_out - r_in;
+                        let s = segs(auto(r_out));
+                        mesh(prim::wrap_uv(prim::tube(r_out, h, t, s), prim::Wrap::Cylinder, r_out).with_shape(Shape::Tube { r: r_out, hh: h / 2.0, t }))
+                    }
+                }
+            }
             "blend" | "melt" => {
                 a.check_named(&["r", "cut", "cut_r", "detail"])?;
                 let r = match a.named.iter().find(|(n, _)| n == "r") { Some((_, Value::Num(x))) => *x, _ => 0.02 };
@@ -1636,6 +1805,11 @@ impl Ctx {
 
     /// Melt basic shapes into one smooth surface (soft fillets of radius r where they meet).
     fn blend(&mut self, parts: Vec<Rc<Mesh>>, cuts: Vec<Rc<Mesh>>, r: f64, rc: f64, cell: Option<f64>, at: (usize, usize)) -> Result<Mesh, Error> {
+        self.blend_tol(parts, cuts, r, rc, cell, at, 0.18)
+    }
+
+    /// `tol`: how far simplification may move the surface, in grid cells.
+    fn blend_tol(&mut self, parts: Vec<Rc<Mesh>>, cuts: Vec<Rc<Mesh>>, r: f64, rc: f64, cell: Option<f64>, at: (usize, usize), tol: f64) -> Result<Mesh, Error> {
         use crate::sdf::{Field, Piece};
         let mut add: Vec<Piece> = Vec::new();
         let mut rest = Mesh::new();
@@ -1671,7 +1845,7 @@ impl Ctx {
         let mut m = crate::sdf::mesh(&f, h, 1);
         crate::sdf::paint(&f, &mut m);
         if m.tris.len() > 2000 {
-            m = crate::optimize::simplify(&m, 0.08, h * 0.18);
+            m = crate::optimize::simplify(&m, 0.08, h * tol);
         }
         crate::sdf::finish(&f, &mut m, h, 1);
         let mut out = Mesh::new();
@@ -1895,7 +2069,11 @@ impl Ctx {
                 for v in a.pos.clone() {
                     let b = self.want_mesh(v, at, name)?;
                     acc = match name {
-                        "cut" | "subtract" => csg::subtract(&acc, &b),
+                        "cut" | "subtract" => {
+                            let mut r = csg::subtract(&acc, &b);
+                            r.pieces = cut_pieces(&acc, &b);
+                            r
+                        }
                         "join" => csg::union(&acc, &b),
                         _ => csg::intersect(&acc, &b),
                     };
@@ -1907,6 +2085,26 @@ impl Ctx {
                 let r = a.num_or(0, "r", 0.02)?;
                 let cell = match a.get(1, "detail") { Some(Value::Num(x)) => Some(x), _ => None };
                 out(self.blend(vec![m], Vec::new(), r, r * 0.5, cell, at)?)
+            }
+            "fillet" => {
+                a.check_named(&["r", "detail"])?;
+                let r = a.num_or(0, "r", 0.003)?;
+                if r <= 0.0 {
+                    return err(at, ".fillet: r must be greater than 0, e.g. .fillet(2mm)");
+                }
+                if m.pieces.is_empty() {
+                    return err(at, ".fillet works on basic shapes, their cuts (a - b) and gears; this shape was bent, swept, threaded or is text. Round single shapes with round: instead, e.g. box(1, 1, 1, round: 2mm)");
+                }
+                let cell = match a.get(1, "detail") { Some(Value::Num(x)) => Some(x), _ => None };
+                let src = Mesh { tris: Vec::new(), pieces: m.pieces.iter().map(|p| round_piece(p, r)).collect() };
+                let mut res = self.blend_tol(vec![Rc::new(src)], Vec::new(), r, r, cell, at, 0.05)?;
+                // the rounded copy belongs to the same part and keeps its material
+                let part = m.tris.first().map(|t| t.part).unwrap_or(0);
+                for t in res.tris.iter_mut() {
+                    t.part = part;
+                    t.fine = (r * 0.02) as f32;
+                }
+                out(res)
             }
             "subdivide" | "subd" => {
                 let n = a.num_or(0, "levels", 1.0)?.round().clamp(1.0, 4.0) as usize;

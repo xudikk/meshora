@@ -77,6 +77,7 @@ pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {
             merge: None,
             svg: false,
             step: false,
+            check: true,
         },
     );
     Output { ok: r.ok, report: r.report, json: r.json.to_string(), glb: r.glb.unwrap_or_default(), png: r.png.unwrap_or_default() }

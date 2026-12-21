@@ -75,6 +75,38 @@ with a clean border, so a red stripe or a pillow inside the blend is part of the
 - `detail: 4mm` sets the grid size (default: fine enough for the thinnest part). Flat areas are
   simplified afterwards, so the file stays small.
 
+## Mechanical parts and 3D printing
+
+Gears, threads and fasteners are real, closed solids (watertight, ready to slice) with ISO sizes.
+Write sizes with units: `bolt(8mm, 30mm)` is an M8 x 30 bolt. Their axis is Y, like `cylinder`.
+
+```
+brass = metal(#c9a227, rough: 0.3)
+g1 = gear(20, 2mm, 8mm, hole: 8mm).mat(brass)
+g2 = gear(12, 2mm, 8mm, hole: 6mm).rotate(0, 15, 0).move(32mm, 0, 0)   // 2mm * (20 + 12) / 2
+b  = bolt(8mm, 30mm, head: socket).move(-30mm, 0, 0)
+n  = nut(8mm, clear: 0.2mm).move(-30mm, -12mm, 0)
+plate = (box(60mm, 6mm, 40mm) - cylinder(4.5mm, 10mm).move(20mm, 0, 0)).fillet(1.5mm)
+```
+
+- `gear(teeth, m, thick)`: m is the module (tooth size). Two gears mesh at center distance
+  `m * (z1 + z2) / 2`; turn the second gear by `180 / z2` degrees when z2 is even (`%` helps:
+  `180 / z2 * ((z2 + 1) % 2)`). `helix: 20` makes helical teeth. `clear: 0.1mm` gives printed gears play.
+- `.fillet(r)` rounds every edge of a shape made of basic shapes and cuts, including the rim of a
+  drilled hole and the inside corners of a slot.
+- The self-check notes parts that are not closed solids ("for 3D printing: ...").
+- `--step part.step` writes cylinders, cones, spheres and tori as true curved CAD surfaces when
+  the part is exactly that shape; other parts are exact flat-faceted solids.
+
+## Self-check
+
+Every build prints a check after the report: parts that float (with the move that makes them touch
+the nearest part), parts in exactly the same place (usually `.mirror(x)` of a part centered at
+x = 0), parts hidden inside another part, a model below or above the floor, inside-out faces, and
+parts that are not closed solids. `meshora check chair.meshora` also writes `chair.check.png` with
+front, side, top and iso views (MCP: the `meshora_check` tool returns that image), so you can look
+at the model from all sides and fix it without another try.
+
 ## Tips for good models
 
 - Avoid the "blocks stacked on blocks" look: soft and moulded objects are a `blend()` of a few

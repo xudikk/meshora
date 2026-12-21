@@ -443,6 +443,161 @@ fn planar_faces(pos: &[V3], faces: &[[usize; 3]]) -> Vec<(Vec<Vec<usize>>, V3)> 
 
 /// STEP (ISO 10303-21, AP214) with one solid per named part, sizes in millimeters.
 /// Closed parts become solids (MANIFOLD_SOLID_BREP), open ones surface models.
+/// A part that is exactly one curved basic shape (world meters).
+enum Exact {
+    /// frustum: centre of the first end, unit axis towards the second end, reference
+    /// direction, radius at each end, length
+    Cyl { c: V3, a: V3, x: V3, r0: f64, r1: f64, len: f64 },
+    Sphere { c: V3, a: V3, x: V3, r: f64 },
+    Torus { c: V3, a: V3, x: V3, big: f64, small: f64 },
+}
+
+/// Is this part exactly a cylinder, frustum, sphere or torus (not cut, bent or blended)?
+/// Then CAD programs get true curved surfaces instead of facets.
+fn analytic(scene: &Scene, ts: &[&Tri]) -> Option<Exact> {
+    use crate::sdf::Shape;
+    use std::f64::consts::PI;
+    let area: f64 = ts.iter().map(|t| t.area()).sum();
+    let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = -lo;
+    for t in ts {
+        for v in &t.v {
+            lo = lo.min(v.p);
+            hi = hi.max(v.p);
+        }
+    }
+    let size = (hi - lo).len();
+    if ts.is_empty() || size <= 0.0 {
+        return None;
+    }
+    let eps = size * 2e-3 + 2e-6;
+    for (_, m) in &scene.nodes {
+        for p in &m.pieces {
+            if p.aniso < 0.999 {
+                continue;
+            }
+            let fwd = crate::sdf::inverse(&p.inv);
+            let o = fwd.point(V3::ZERO);
+            let dir = |d: V3| (fwd.point(d) - o).norm();
+            let k = p.k;
+            let (exact, want) = match &*p.shape {
+                Shape::Cyl { r1, r2, hh, round } if *round <= 0.0 && *r1 > 0.0 && *r2 > 0.0 => {
+                    let (a, x) = (dir(v3(0.0, 1.0, 0.0)), dir(v3(1.0, 0.0, 0.0)));
+                    let (r0, r1, h) = (r1 * k, r2 * k, hh * k);
+                    let slant = (2.0 * h).hypot(r1 - r0);
+                    (Exact::Cyl { c: o - a * h, a, x, r0, r1, len: 2.0 * h }, PI * (r0 + r1) * slant + PI * (r0 * r0 + r1 * r1))
+                }
+                Shape::Sphere { r } => (Exact::Sphere { c: o, a: dir(v3(0.0, 1.0, 0.0)), x: dir(v3(1.0, 0.0, 0.0)), r: r * k }, 4.0 * PI * (r * k) * (r * k)),
+                Shape::Torus { big, small } if big > small => (Exact::Torus { c: o, a: dir(v3(0.0, 1.0, 0.0)), x: dir(v3(1.0, 0.0, 0.0)), big: big * k, small: small * k }, 4.0 * PI * PI * big * small * k * k),
+                _ => continue,
+            };
+            // the facets cover the whole shape and every corner lies on its surface
+            if (area / want - 1.0).abs() > 0.06 {
+                continue;
+            }
+            if ts.iter().all(|t| t.v.iter().all(|v| p.dist(v.p).abs() <= eps)) {
+                return Some(exact);
+            }
+        }
+    }
+    None
+}
+
+/// Write the faces of an exact shape (points in millimeters); returns the face ids.
+fn write_analytic(w: &mut Step, e: &Exact) -> Vec<usize> {
+    let mm = |p: V3| v3(p.x * 1000.0, p.y * 1000.0, p.z * 1000.0);
+    let pt = |w: &mut Step, p: V3| {
+        let p = mm(p);
+        w.add(format!("CARTESIAN_POINT('',({},{},{}))", f(p.x), f(p.y), f(p.z)))
+    };
+    let dirn = |w: &mut Step, d: V3| w.add(format!("DIRECTION('',({},{},{}))", f(d.x), f(d.y), f(d.z)));
+    let ax = |w: &mut Step, c: V3, a: V3, x: V3| {
+        let (cp, da, dx) = (pt(w, c), dirn(w, a), dirn(w, x));
+        w.add(format!("AXIS2_PLACEMENT_3D('',#{cp},#{da},#{dx})"))
+    };
+    let vert = |w: &mut Step, p: V3| {
+        let cp = pt(w, p);
+        w.add(format!("VERTEX_POINT('',#{cp})"))
+    };
+    let circle = |w: &mut Step, c: V3, a: V3, x: V3, r: f64| {
+        let pl = ax(w, c, a, x);
+        w.add(format!("CIRCLE('',#{pl},{})", f(r * 1000.0)))
+    };
+    let oe = |w: &mut Step, e: usize, fwd: bool| w.add(format!("ORIENTED_EDGE('',*,*,#{e},{})", if fwd { ".T." } else { ".F." }));
+    let face = |w: &mut Step, edges: &[usize], surf: usize| {
+        let list = edges.iter().map(|x| format!("#{x}")).collect::<Vec<_>>().join(",");
+        let el = w.add(format!("EDGE_LOOP('',({list}))"));
+        let b = w.add(format!("FACE_OUTER_BOUND('',#{el},.T.)"));
+        w.add(format!("ADVANCED_FACE('',(#{b}),#{surf},.T.)"))
+    };
+    match *e {
+        Exact::Cyl { c, a, x, r0, r1, len } => {
+            // run the axis towards the wider end so the cone angle is positive
+            let (c, a, r0, r1) = if r1 + 1e-12 < r0 { (c + a * len, -a, r1, r0) } else { (c, a, r0, r1) };
+            let c1 = c + a * len;
+            let (v0, v1) = (vert(w, c + x * r0), vert(w, c1 + x * r1));
+            let k0 = circle(w, c, a, x, r0);
+            let k1 = circle(w, c1, a, x, r1);
+            let e0 = w.add(format!("EDGE_CURVE('',#{v0},#{v0},#{k0},.T.)"));
+            let e1 = w.add(format!("EDGE_CURVE('',#{v1},#{v1},#{k1},.T.)"));
+            let sd = ((c1 + x * r1) - (c + x * r0)).norm();
+            let (sp, sdir) = (pt(w, c + x * r0), dirn(w, sd));
+            let sl = ((c1 + x * r1) - (c + x * r0)).len();
+            let sv = w.add(format!("VECTOR('',#{sdir},{})", f(sl * 1000.0)));
+            let line = w.add(format!("LINE('',#{sp},#{sv})"));
+            let es = w.add(format!("EDGE_CURVE('',#{v0},#{v1},#{line},.T.)"));
+            let pa = ax(w, c, a, x);
+            let surf = if (r1 - r0).abs() < 1e-12 {
+                w.add(format!("CYLINDRICAL_SURFACE('',#{pa},{})", f(r0 * 1000.0)))
+            } else {
+                w.add(format!("CONICAL_SURFACE('',#{pa},{},{})", f(r0 * 1000.0), f(((r1 - r0) / len).atan())))
+            };
+            let s0 = oe(w, e0, true);
+            let s1 = oe(w, es, true);
+            let s2 = oe(w, e1, false);
+            let s3 = oe(w, es, false);
+            let side = face(w, &[s0, s1, s2, s3], surf);
+            let p0 = ax(w, c, -a, x);
+            let pl0 = w.add(format!("PLANE('',#{p0})"));
+            let b0 = oe(w, e0, false);
+            let cap0 = face(w, &[b0], pl0);
+            let p1 = ax(w, c1, a, x);
+            let pl1 = w.add(format!("PLANE('',#{p1})"));
+            let b1 = oe(w, e1, true);
+            let cap1 = face(w, &[b1], pl1);
+            vec![side, cap0, cap1]
+        }
+        Exact::Sphere { c, a, x, r } => {
+            // one face bounded by a seam: half a great circle from pole to pole, both ways
+            let (vs, vn) = (vert(w, c - a * r), vert(w, c + a * r));
+            let y = a.cross(x);
+            let k = circle(w, c, -y, x, r);
+            let e = w.add(format!("EDGE_CURVE('',#{vs},#{vn},#{k},.T.)"));
+            let pa = ax(w, c, a, x);
+            let surf = w.add(format!("SPHERICAL_SURFACE('',#{pa},{})", f(r * 1000.0)));
+            let s0 = oe(w, e, true);
+            let s1 = oe(w, e, false);
+            vec![face(w, &[s0, s1], surf)]
+        }
+        Exact::Torus { c, a, x, big, small } => {
+            let p = c + x * (big + small);
+            let v = vert(w, p);
+            let y = a.cross(x);
+            let ku = circle(w, c, a, x, big + small); // outer equator
+            let kv = circle(w, c + x * big, -y, x, small); // meridian
+            let eu = w.add(format!("EDGE_CURVE('',#{v},#{v},#{ku},.T.)"));
+            let ev = w.add(format!("EDGE_CURVE('',#{v},#{v},#{kv},.T.)"));
+            let pa = ax(w, c, a, x);
+            let surf = w.add(format!("TOROIDAL_SURFACE('',#{pa},{},{})", f(big * 1000.0), f(small * 1000.0)));
+            let s0 = oe(w, eu, true);
+            let s1 = oe(w, ev, true);
+            let s2 = oe(w, eu, false);
+            let s3 = oe(w, ev, false);
+            vec![face(w, &[s0, s1, s2, s3], surf)]
+        }
+    }
+}
+
 pub fn step(scene: &Scene, file_name: &str) -> String {
     let parts = scene_parts(scene);
     let mats = crate::glb::material_table(scene);
@@ -484,11 +639,16 @@ pub fn step(scene: &Scene, file_name: &str) -> String {
                 *dir.entry((f[k], f[(k + 1) % 3])).or_default() += 1;
             }
         }
-        let closed = dir.iter().all(|(&(a, b), &c)| c == 1 && dir.get(&(b, a)) == Some(&1));
+        let mut closed = dir.iter().all(|(&(a, b), &c)| c == 1 && dir.get(&(b, a)) == Some(&1));
         let mut vpt: HashMap<usize, usize> = HashMap::new();
         let mut edge_ids: HashMap<(usize, usize), usize> = HashMap::new();
         let mut face_ids = Vec::new();
-        for (loops, n) in planar_faces(&pos, &faces) {
+        let exact = analytic(scene, ts);
+        if let Some(a) = &exact {
+            face_ids = write_analytic(&mut w, a);
+            closed = true;
+        }
+        for (loops, n) in if exact.is_some() { Vec::new() } else { planar_faces(&pos, &faces) } {
             let mut bounds = Vec::new();
             for (li, lp) in loops.iter().enumerate() {
                 let mut oes = Vec::new();

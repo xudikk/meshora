@@ -40,6 +40,15 @@ and error messages that point to the line and suggest the fix (`unknown method '
   `2..8`, lists, `range()`, nested loops), and `bag(x, z, a: 0) = cushion(...).move(x, 0, z)` defines
   a reusable shape with parameters. Long lines continue on the next line when it starts with `.`,
   `+`, `-` or `&`. A 12-bag sandbag wall: 17 lines -> 9 lines, half the characters.
+- **Mechanical parts:** involute `gear(teeth, m, thick, hole:, helix:)` (spur and helical),
+  ISO metric `thread`, `bolt(8mm, 30mm, head: hex|socket)`, `nut(8mm, clear: 0.2mm)` and `washer`,
+  plus `.fillet(r)` that rounds every edge of shapes, cuts and gears (hole rims, slot corners).
+  All of them are closed solids, ready for a slicer; `--step` writes cylinders, cones, spheres and
+  tori as true curved CAD surfaces.
+- **Self-check:** every build reports parts that float (with the move that makes them touch),
+  parts in the same place, parts hidden inside others, a model below the floor and parts that are
+  not closed solids. `meshora check` adds front, side, top and iso views in one image, so an agent
+  sees and fixes mistakes without another try.
 - **Text and details:** `text("SALE $99")` builds solid letters or flat decals from a built-in font
   (Latin with Uzbek o' g', Cyrillic, $ € № ©); `stitches(path)` lays thread along seams.
 - **Placement:** move, rotate, scale, mirror, flip, linear `array`, `radial` copies, ground, center.
@@ -53,8 +62,9 @@ and error messages that point to the line and suggest the fix (`unknown method '
   StandardMaterial3D, nothing to set up.
 - **Preview renderer:** software PBR renderer with soft shadows, studio lighting and mipmapped
   textures (iso / front / side / back / top views or a 4-view grid).
-- **For agents:** `meshora mcp` is an MCP server with just two tools: `meshora` (script in, report and
-  preview out, `save` writes the .glb) and `meshora_docs`. The short language guide lives inside the
+- **For agents:** `meshora mcp` is an MCP server with three tools: `meshora` (script in, report,
+  self-check and preview out, `save` writes the .glb), `meshora_check` (problems plus a 4-view image)
+  and `meshora_docs`. The short language guide lives inside the
   tool description, so an agent can model after one call. Headless use: `meshora build - --json`
   reads the script from stdin and prints one JSON line. `llms.txt` is the short guide an agent
   reads first (about 730 tokens); `llms-full.txt` holds every option.
@@ -148,7 +158,7 @@ require('fs').writeFileSync('table.glb', build(script).glb);
 
 ```
 meshora build <script.meshora> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|low] [--grid]
-meshora check <script.meshora>          # stats, warnings or the first error
+meshora check <script.meshora>          # stats, self-check (with fixes) and a 4-view image, or the first error
 meshora render <model.glb|script> -o out.png
 meshora docs                             # language reference
 meshora materials                        # material presets
@@ -174,7 +184,7 @@ Without installing anything: `"command": "npx", "args": ["-y", "meshora", "mcp"]
 
 ## Examples
 
-`examples/` and `examples/library/` hold 21 ready scripts: furniture (gaming chair, sofa, desk,
+`examples/` and `examples/library/` hold 22 ready scripts: a gear train on a bracket, furniture (gaming chair, sofa, desk,
 table, bookshelf, bed, floor lamp), weapons (sword, axe, shield), buildings (house, watchtower,
 street lantern), neon shop fittings (PC case, drinks fridge, display table, glass rack), props (a sandbag wall made with a loop), curved shapes and a material sheet. Browse them in 3D on the
 [documentation site](https://xudikk.github.io/meshora/).
@@ -189,9 +199,9 @@ JPEG encoding uses the `jpeg-encoder` crate, which is based in part on the work 
 
 ## Status
 
-Version 0.2, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
-wrapped UVs; flat parts use world-scale box projection. Known limits: no general edge bevel on
-arbitrary meshes (use `round:` on boxes, cylinders and extrusions, or `.subdivide()`), heavy booleans
+Version 0.6, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
+wrapped UVs; flat parts use world-scale box projection. Known limits: `.fillet()` works on basic shapes, their
+cuts and gears, not on bent, swept or text shapes (use `round:` there or `.subdivide()`), heavy booleans
 with large spheres take close to a second. Planned: KTX2 textures, a WASM build.
 
 ## License

@@ -16,6 +16,7 @@ CATEGORY = {
     "sword": "weapons", "axe": "weapons", "shield": "weapons",
     "house": "buildings", "tower": "buildings", "lantern_post": "buildings",
     "crate_barrel": "props", "shop_counter": "store", "pc_case": "store", "fridge": "store", "pc_table": "store", "glass_rack": "store", "shapes": "shapes", "materials": "materials",
+    "gear_train": "mechanical",
 }
 items = []
 for folder in ["examples", os.path.join("examples", "library")]:

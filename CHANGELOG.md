@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.6.0 (2026-12-21)
+
+### Added
+- Mechanical parts, each a closed solid (watertight, ready for a slicer) with ISO sizes, axis Y:
+  `gear(teeth, m, thick, hole:, angle: 20, helix:, clear:)` involute spur and helical gears;
+  `thread(d, h, pitch:)` threaded rod with the ISO metric profile; `bolt(d, length, head: hex|socket,
+  thread:, pitch:)`; `nut(d, clear:, h:)` with an inner thread; `washer(d)`. Coarse pitch by default.
+  The compact pass keeps them within 0.02 mm.
+- `.fillet(r)`: rounds every outside edge and inside corner of basic shapes, their cuts and gears
+  (hole rims, slot corners), made like `blend` as one smooth closed surface.
+- Self-check after every build (about 20-40 ms): parts that float, with the move that makes them
+  touch the nearest part; parts in exactly the same place (`.mirror(x)` of a part centered at x = 0);
+  parts hidden inside another part (glass ignored); a model below or above the floor; inside-out
+  parts; parts that are not closed solids (for 3D printing); sizes that look like the wrong unit.
+  Shown in the report and as `check` in `--json`.
+- `meshora check` writes `<script>.check.png` with front, side, top and iso views (`--preview`
+  sets the path, `--no-image` skips it). MCP: new `meshora_check` tool returns the problems and the
+  4-view image; the `meshora` tool report includes the check.
+- `%` (remainder, always positive: `-1 % 4` is 3), e.g. every other plank `(i % 2) * 2cm`.
+- STEP: a part that is exactly a cylinder, frustum, sphere or torus is written with true
+  CYLINDRICAL, CONICAL, SPHERICAL or TOROIDAL surfaces instead of facets (read back by OpenCascade
+  with the right volume and area).
+- Example `gear_train.meshora`: two meshing gears on M8 socket bolts with washers and nuts on a
+  filleted bracket.
+
+### Changed
+- Errors for built-in shapes end with how to call them (`Use: box(w, h, d, round: r)`); too many
+  values is an error; option suggestions prefer the longer word (`rnd` -> `round`); a bolt or gear
+  given in plain numbers explains `8mm`.
+- A cut (`a - b`, `.cut()`) of basic shapes remembers its pieces, so `blend()` now melts it with
+  the other parts instead of adding it unchanged.
+- Examples: the desk posts now reach the feet and the beam reaches the posts; the gaming chair legs
+  sit on the casters, the gas lift on the hub and the armrests on their bars (all found by the
+  self-check).
+
 ## 0.5.0 (2026-12-21)
 
 ### Added
