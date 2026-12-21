@@ -450,6 +450,13 @@ enum Exact {
     Cyl { c: V3, a: V3, x: V3, r0: f64, r1: f64, len: f64 },
     Sphere { c: V3, a: V3, x: V3, r: f64 },
     Torus { c: V3, a: V3, x: V3, big: f64, small: f64 },
+    /// box with rounded edges: centre, unit axes, half sizes of the inner (unrounded) box, radius
+    RoundBox { c: V3, e: [V3; 3], inner: [f64; 3], r: f64 },
+    /// cylinder with rounded rims: centre, axis, reference direction, radius, half height,
+    /// rim radius (rho = r for a capsule-like end is not allowed: then it is a Capsule)
+    RoundCyl { c: V3, a: V3, x: V3, r: f64, hh: f64, rho: f64 },
+    /// capsule: centre, axis, reference direction, radius, half length of the straight part
+    Capsule { c: V3, a: V3, x: V3, r: f64, half: f64 },
 }
 
 /// Is this part exactly a cylinder, frustum, sphere or torus (not cut, bent or blended)?
@@ -471,8 +478,20 @@ fn analytic(scene: &Scene, ts: &[&Tri]) -> Option<Exact> {
         return None;
     }
     let eps = size * 2e-3 + 2e-6;
+    // a lone piece inside a blend (`.fillet(r)` on one shape) counts as that piece
+    let flat = |p: &crate::sdf::Piece| -> crate::sdf::Piece {
+        let mut p = p.clone();
+        loop {
+            let inner = match &*p.shape {
+                Shape::Blend(f) if f.add.len() == 1 && f.cut.is_empty() => f.add[0].clone(),
+                _ => return p,
+            };
+            p = crate::sdf::Piece { shape: inner.shape.clone(), inv: p.inv.then(inner.inv), k: p.k * inner.k, aniso: p.aniso * inner.aniso, mat: inner.mat.or(p.mat) };
+        }
+    };
     for (_, m) in &scene.nodes {
-        for p in &m.pieces {
+        for p in m.pieces.iter().map(flat) {
+            let p = &p;
             if p.aniso < 0.999 {
                 continue;
             }
@@ -489,6 +508,33 @@ fn analytic(scene: &Scene, ts: &[&Tri]) -> Option<Exact> {
                 }
                 Shape::Sphere { r } => (Exact::Sphere { c: o, a: dir(v3(0.0, 1.0, 0.0)), x: dir(v3(1.0, 0.0, 0.0)), r: r * k }, 4.0 * PI * (r * k) * (r * k)),
                 Shape::Torus { big, small } if big > small => (Exact::Torus { c: o, a: dir(v3(0.0, 1.0, 0.0)), x: dir(v3(1.0, 0.0, 0.0)), big: big * k, small: small * k }, 4.0 * PI * PI * big * small * k * k),
+                // rounded edges (box(..., round:), .fillet(r) on a box): planes, quarter
+                // cylinders and sphere corners
+                Shape::Box { h, r } if *r > 0.0 => {
+                    let r = r.min(h.x).min(h.y).min(h.z);
+                    let inner = [(h.x - r) * k, (h.y - r) * k, (h.z - r) * k];
+                    if inner.iter().any(|&q| q < size * 1e-3) {
+                        continue;
+                    }
+                    let (a, b, c) = (inner[0], inner[1], inner[2]);
+                    let rk = r * k;
+                    let area = 8.0 * (a * b + b * c + c * a) + 4.0 * PI * rk * (a + b + c) + 4.0 * PI * rk * rk;
+                    (Exact::RoundBox { c: o, e: [dir(v3(1.0, 0.0, 0.0)), dir(v3(0.0, 1.0, 0.0)), dir(v3(0.0, 0.0, 1.0))], inner, r: rk }, area)
+                }
+                Shape::Cyl { r1, r2, hh, round } if *round > 0.0 && (r1 - r2).abs() < 1e-12 => {
+                    let rho = round.min(*r1).min(*hh);
+                    let (rr, hk, pk) = (r1 * k, hh * k, rho * k);
+                    if rr - pk < size * 1e-3 || hk - pk < size * 1e-3 {
+                        continue;
+                    }
+                    let big = rr - pk;
+                    let area = 2.0 * PI * big * big + 2.0 * PI * rr * 2.0 * (hk - pk) + 2.0 * (2.0 * PI * pk * (big * PI / 2.0 + pk));
+                    (Exact::RoundCyl { c: o, a: dir(v3(0.0, 1.0, 0.0)), x: dir(v3(1.0, 0.0, 0.0)), r: rr, hh: hk, rho: pk }, area)
+                }
+                Shape::Capsule { r, half } if *half > 0.0 => {
+                    let (rk, hk) = (r * k, half * k);
+                    (Exact::Capsule { c: o, a: dir(v3(0.0, 1.0, 0.0)), x: dir(v3(1.0, 0.0, 0.0)), r: rk, half: hk }, 4.0 * PI * rk * rk + 2.0 * PI * rk * 2.0 * hk)
+                }
                 _ => continue,
             };
             // the facets cover the whole shape and every corner lies on its surface
@@ -578,6 +624,224 @@ fn write_analytic(w: &mut Step, e: &Exact) -> Vec<usize> {
             let s0 = oe(w, e, true);
             let s1 = oe(w, e, false);
             vec![face(w, &[s0, s1], surf)]
+        }
+        Exact::RoundBox { c, e, inner, r } => {
+            // corner centres s = (+-1, +-1, +-1); vertex of corner s on axis i: where the
+            // corner ball meets the flat face across axis i
+            let cen = |s: [f64; 3]| c + e[0] * (s[0] * inner[0]) + e[1] * (s[1] * inner[1]) + e[2] * (s[2] * inner[2]);
+            let corners: Vec<[f64; 3]> = (0..8).map(|i| [if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 }]).collect();
+            let ci = |s: [f64; 3]| ((s[0] > 0.0) as usize) | (((s[1] > 0.0) as usize) << 1) | (((s[2] > 0.0) as usize) << 2);
+            let vpos = |s: [f64; 3], i: usize| cen(s) + e[i] * (s[i] * r);
+            let mut vid = vec![[0usize; 3]; 8];
+            for s in &corners {
+                for i in 0..3 {
+                    vid[ci(*s)][i] = vert(w, vpos(*s, i));
+                }
+            }
+            // edges, keyed by their two (corner, axis) ends
+            let mut edges: HashMap<((usize, usize), (usize, usize)), usize> = HashMap::new();
+            let mut line = |w: &mut Step, a: (usize, usize), b: (usize, usize)| -> usize {
+                let (pa, pb) = (vpos(corners[a.0], a.1), vpos(corners[b.0], b.1));
+                let (sp, sd) = (pt(w, pa), dirn(w, (pb - pa).norm()));
+                let sv = w.add(format!("VECTOR('',#{sd},{})", f((pb - pa).len() * 1000.0)));
+                let ln = w.add(format!("LINE('',#{sp},#{sv})"));
+                let ed = w.add(format!("EDGE_CURVE('',#{},#{},#{ln},.T.)", vid[a.0][a.1], vid[b.0][b.1]));
+                edges.insert((a, b), ed);
+                ed
+            };
+            // straight edges: on face (axis i, side si) along axis j, between the two corners
+            for s in &corners {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        if j != i && s[j] < 0.0 {
+                            let mut t = *s;
+                            t[j] = 1.0;
+                            line(w, (ci(*s), i), (ci(t), i));
+                        }
+                    }
+                }
+            }
+            // arcs: at corner s between its vertices on axes i < k, around the third axis
+            let mut arcs: HashMap<(usize, usize, usize), usize> = HashMap::new();
+            for s in &corners {
+                for i in 0..3 {
+                    for kk in (i + 1)..3 {
+                        let (u, v) = (e[i] * s[i], e[kk] * s[kk]);
+                        let n = u.cross(v);
+                        let k = circle(w, cen(*s), n, u, r);
+                        let ed = w.add(format!("EDGE_CURVE('',#{},#{},#{k},.T.)", vid[ci(*s)][i], vid[ci(*s)][kk]));
+                        arcs.insert((ci(*s), i, kk), ed);
+                    }
+                }
+            }
+            // a loop is a list of (corner, axis) ends; edges found in either direction; the
+            // loop is turned so it runs counter-clockwise seen from outside (`out`)
+            let lp = |w: &mut Step, ends: &[(usize, usize)], out: V3| -> Vec<usize> {
+                let pts: Vec<V3> = ends.iter().map(|&(cc, i)| vpos(corners[cc], i)).collect();
+                let mut nn = V3::ZERO;
+                for q in 0..pts.len() {
+                    let (p0, p1) = (pts[q], pts[(q + 1) % pts.len()]);
+                    nn = nn + p0.cross(p1);
+                }
+                let mut ends = ends.to_vec();
+                if nn.dot(out) < 0.0 {
+                    ends.reverse();
+                }
+                let mut oes = Vec::new();
+                for q in 0..ends.len() {
+                    let (a, b) = (ends[q], ends[(q + 1) % ends.len()]);
+                    let found = if a.0 == b.0 {
+                        let (i, kk) = (a.1.min(b.1), a.1.max(b.1));
+                        let ed = arcs[&(a.0, i, kk)];
+                        Some((ed, a.1 == i))
+                    } else if let Some(&ed) = edges.get(&(a, b)) {
+                        Some((ed, true))
+                    } else {
+                        edges.get(&(b, a)).map(|&ed| (ed, false))
+                    };
+                    let (ed, fw) = found.expect("round box edge");
+                    oes.push(oe(w, ed, fw));
+                }
+                oes
+            };
+            let mut out_faces = Vec::new();
+            // six flat faces
+            for i in 0..3 {
+                for si in [-1.0, 1.0] {
+                    let (j, kk) = ((i + 1) % 3, (i + 2) % 3);
+                    let mk = |a: f64, b: f64| {
+                        let mut t = [0.0; 3];
+                        t[i] = si;
+                        t[j] = a;
+                        t[kk] = b;
+                        (ci(t), i)
+                    };
+                    let ends = [mk(-1.0, -1.0), mk(1.0, -1.0), mk(1.0, 1.0), mk(-1.0, 1.0)];
+                    let nrm = e[i] * si;
+                    let oes = lp(w, &ends, nrm);
+                    let p0 = c + nrm * (inner[i] + r);
+                    let refd = e[j];
+                    let pa = ax(w, p0, nrm, refd);
+                    let pl = w.add(format!("PLANE('',#{pa})"));
+                    out_faces.push(face(w, &oes, pl));
+                }
+            }
+            // twelve quarter cylinders along axis j, at sides (si on axis i, sk on axis k)
+            for j in 0..3 {
+                let (i, kk) = ((j + 1) % 3, (j + 2) % 3);
+                for si in [-1.0, 1.0] {
+                    for sk in [-1.0, 1.0] {
+                        let corner = |sj: f64| {
+                            let mut t = [0.0; 3];
+                            t[i] = si;
+                            t[kk] = sk;
+                            t[j] = sj;
+                            ci(t)
+                        };
+                        let (c0, c1) = (corner(-1.0), corner(1.0));
+                        let ends = [(c0, i), (c1, i), (c1, kk), (c0, kk)];
+                        let outd = (e[i] * si + e[kk] * sk).norm();
+                        let oes = lp(w, &ends, outd);
+                        let axis_pt = c + e[i] * (si * inner[i]) + e[kk] * (sk * inner[kk]);
+                        let pa = ax(w, axis_pt, e[j], e[i] * si);
+                        let cy = w.add(format!("CYLINDRICAL_SURFACE('',#{pa},{})", f(r * 1000.0)));
+                        out_faces.push(face(w, &oes, cy));
+                    }
+                }
+            }
+            // eight sphere corners
+            for s in &corners {
+                let cc = ci(*s);
+                let ends = [(cc, 0), (cc, 1), (cc, 2)];
+                let outd = (e[0] * s[0] + e[1] * s[1] + e[2] * s[2]).norm();
+                let oes = lp(w, &ends, outd);
+                let pa = ax(w, cen(*s), e[1], e[0]);
+                let sp = w.add(format!("SPHERICAL_SURFACE('',#{pa},{})", f(r * 1000.0)));
+                out_faces.push(face(w, &oes, sp));
+            }
+            out_faces
+        }
+        Exact::RoundCyl { c, a, x, r, hh, rho } => {
+            // five faces: two discs, two quarter-torus rims and the straight side, joined by
+            // four circles, each with a seam where the faces wrap round
+            let big = r - rho;
+            let y = a.cross(x);
+            let lvl = [c - a * hh, c - a * (hh - rho), c + a * (hh - rho), c + a * hh];
+            let rad = [big, r, r, big];
+            let vs: Vec<usize> = (0..4).map(|q| vert(w, lvl[q] + x * rad[q])).collect();
+            let cs: Vec<usize> = (0..4)
+                .map(|q| {
+                    let k = circle(w, lvl[q], a, x, rad[q]);
+                    w.add(format!("EDGE_CURVE('',#{},#{},#{k},.T.)", vs[q], vs[q]))
+                })
+                .collect();
+            // seams: rim arcs (meridian quarter circles) and the side line
+            let arc = |w: &mut Step, from: usize, to: usize, centre: V3| {
+                // meridian circle in the plane of a and x, normal -y turns x towards a
+                let n = if (lvl[to] - lvl[from]).dot(a) > 0.0 { -y } else { y };
+                let k = circle(w, centre, n, x, rho);
+                w.add(format!("EDGE_CURVE('',#{},#{},#{k},.T.)", vs[from], vs[to]))
+            };
+            let s_bot = arc(w, 0, 1, lvl[1] + x * big);
+            let s_top = arc(w, 2, 3, lvl[2] + x * big);
+            let (sp, sd) = (pt(w, lvl[1] + x * r), dirn(w, a));
+            let sv = w.add(format!("VECTOR('',#{sd},{})", f(2.0 * (hh - rho) * 1000.0)));
+            let ln = w.add(format!("LINE('',#{sp},#{sv})"));
+            let s_side = w.add(format!("EDGE_CURVE('',#{},#{},#{ln},.T.)", vs[1], vs[2]));
+            let band = |w: &mut Step, lo: usize, hi: usize, seam: usize, surf: usize| {
+                let e0 = oe(w, cs[lo], true);
+                let e1 = oe(w, seam, true);
+                let e2 = oe(w, cs[hi], false);
+                let e3 = oe(w, seam, false);
+                face(w, &[e0, e1, e2, e3], surf)
+            };
+            let pa0 = ax(w, lvl[1], a, x);
+            let t0 = w.add(format!("TOROIDAL_SURFACE('',#{pa0},{},{})", f(big * 1000.0), f(rho * 1000.0)));
+            let pa1 = ax(w, lvl[2], a, x);
+            let t1 = w.add(format!("TOROIDAL_SURFACE('',#{pa1},{},{})", f(big * 1000.0), f(rho * 1000.0)));
+            let pac = ax(w, c, a, x);
+            let cy = w.add(format!("CYLINDRICAL_SURFACE('',#{pac},{})", f(r * 1000.0)));
+            let f_bot = band(w, 0, 1, s_bot, t0);
+            let f_side = band(w, 1, 2, s_side, cy);
+            let f_top = band(w, 2, 3, s_top, t1);
+            let pb = ax(w, lvl[0], -a, x);
+            let plb = w.add(format!("PLANE('',#{pb})"));
+            let bb = oe(w, cs[0], false);
+            let cap0 = face(w, &[bb], plb);
+            let pt1 = ax(w, lvl[3], a, x);
+            let plt = w.add(format!("PLANE('',#{pt1})"));
+            let bt = oe(w, cs[3], true);
+            let cap1 = face(w, &[bt], plt);
+            vec![f_bot, f_side, f_top, cap0, cap1]
+        }
+        Exact::Capsule { c, a, x, r, half } => {
+            // straight side between two circles, closed by two half spheres
+            let (l0, l1) = (c - a * half, c + a * half);
+            let (v0, v1) = (vert(w, l0 + x * r), vert(w, l1 + x * r));
+            let k0 = circle(w, l0, a, x, r);
+            let k1 = circle(w, l1, a, x, r);
+            let e0 = w.add(format!("EDGE_CURVE('',#{v0},#{v0},#{k0},.T.)"));
+            let e1 = w.add(format!("EDGE_CURVE('',#{v1},#{v1},#{k1},.T.)"));
+            let (sp, sd) = (pt(w, l0 + x * r), dirn(w, a));
+            let sv = w.add(format!("VECTOR('',#{sd},{})", f(2.0 * half * 1000.0)));
+            let ln = w.add(format!("LINE('',#{sp},#{sv})"));
+            let es = w.add(format!("EDGE_CURVE('',#{v0},#{v1},#{ln},.T.)"));
+            let pac = ax(w, c, a, x);
+            let cy = w.add(format!("CYLINDRICAL_SURFACE('',#{pac},{})", f(r * 1000.0)));
+            let s0 = oe(w, e0, true);
+            let s1 = oe(w, es, true);
+            let s2 = oe(w, e1, false);
+            let s3 = oe(w, es, false);
+            let side = face(w, &[s0, s1, s2, s3], cy);
+            let pa0 = ax(w, l0, -a, x);
+            let sp0 = w.add(format!("SPHERICAL_SURFACE('',#{pa0},{})", f(r * 1000.0)));
+            let b0 = oe(w, e0, false);
+            let cap0 = face(w, &[b0], sp0);
+            let pa1 = ax(w, l1, a, x);
+            let sp1 = w.add(format!("SPHERICAL_SURFACE('',#{pa1},{})", f(r * 1000.0)));
+            let b1 = oe(w, e1, true);
+            let cap1 = face(w, &[b1], sp1);
+            vec![side, cap0, cap1]
         }
         Exact::Torus { c, a, x, big, small } => {
             let p = c + x * (big + small);

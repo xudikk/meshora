@@ -345,6 +345,27 @@ fn step_has_exact_curved_surfaces() {
     assert_eq!(s.matches("CYLINDRICAL_SURFACE(").count(), 1, "a cut cylinder stays faceted");
 }
 
+#[test]
+fn step_rounded_edges_are_true_curves() {
+    // rounded box (also via .fillet and turned), rounded cylinder and capsule: planes,
+    // quarter cylinders, sphere corners and torus rims; every edge used once each way
+    let r = build("a = box(40mm, 20mm, 30mm, round: 4mm)\nb = cylinder(15mm, 30mm, round: 3mm).move(0.06, 0, 0)\nc = capsule(8mm, 30mm).move(0, 0, 0.05)\nd = box(30mm, 30mm, 20mm).fillet(5mm).rotate(20, 30, 0).move(-0.06, 0, 0)\nexport a, b, c, d", BuildOpts { step: true, ..BuildOpts::default() });
+    let s = r.step.unwrap();
+    assert_eq!(s.matches("MANIFOLD_SOLID_BREP(").count(), 4);
+    assert_eq!(s.matches("ADVANCED_FACE(").count(), 26 + 5 + 3 + 26, "no faceted faces");
+    assert_eq!(s.matches("TOROIDAL_SURFACE(").count(), 2);
+    assert_eq!(s.matches("SPHERICAL_SURFACE(").count(), 8 + 2 + 8);
+    // closed shells: each edge appears in exactly two oriented edges, once each way
+    let mut uses: std::collections::HashMap<String, (i32, i32)> = Default::default();
+    for line in s.lines().filter(|l| l.contains("ORIENTED_EDGE(")) {
+        let inner = &line[line.find("*,*,#").unwrap() + 4..];
+        let id = inner.split(',').next().unwrap().to_string();
+        let e = uses.entry(id).or_default();
+        if inner.contains(".T.") { e.0 += 1 } else { e.1 += 1 }
+    }
+    assert!(uses.values().all(|&(f, b)| f == 1 && b == 1), "every edge once each way");
+}
+
 /// Vertices of the first exported part, straight from the script (no compacting).
 fn verts(src: &str) -> Vec<[f64; 3]> {
     let s = meshora::lang::run(src).expect("script runs");
