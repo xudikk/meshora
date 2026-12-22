@@ -726,7 +726,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("bolt(d, length, pitch: ISO, thread: auto, head: hex)", "ISO bolt along Y, head up: d = 8mm for M8, length under the head; head: hex or socket (Allen); thread = threaded length from the tip (default: all of a short bolt, 2d + 6 mm of a long one)"),
     ("nut(d, pitch: ISO, clear: 0, h: 0.8 d)", "hex nut with an inner thread; clear: 0.2mm widens it for a 3D-printed fit"),
     ("washer(d)", "flat washer for an M-d bolt (ISO 7089 sizes)"),
-    ("blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)", "melt basic shapes into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly"),
+    ("blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)", "melt closed shapes (basic ones, lofts, sweeps, cuts) into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly"),
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
     ("range(n) / range(from, to, step: 1)", "list of numbers: range(4) = [0, 1, 2, 3], range(0, 1, 0.25) = [0, 0.25, 0.5, 0.75] (end not included)"),
@@ -831,6 +831,45 @@ fn signature(name: &str) -> Option<(&'static str, usize)> {
 }
 
 /// A cut keeps what it was made of, so it can still be blended and filleted.
+/// What a shape is made of for blend(): its basic shapes, plus every closed piece of it that
+/// is not one (loft, sweep, cut, bent or subdivided shapes) as a distance field of its own.
+/// The second mesh holds what cannot be melted (open surfaces).
+fn melt_pieces(m: &Mesh) -> (Vec<crate::sdf::Piece>, Mesh) {
+    use crate::sdf::{Piece, Shape};
+    let mut out = m.pieces.clone();
+    let mut rest = Mesh::new();
+    if m.tris.is_empty() {
+        return (out, rest);
+    }
+    let (lo, hi) = m.bounds();
+    let tol = (hi - lo).len() * 0.002;
+    for s in crate::brep::shells(m) {
+        // a group knows its basic shapes, but a loft beside them leaves no trace: find the
+        // shells that lie on none of the known surfaces
+        if !m.pieces.is_empty() {
+            let step = (s.tris.len() / 40).max(1);
+            let (mut on, mut all) = (0, 0);
+            for t in s.tris.iter().step_by(step) {
+                all += 1;
+                on += m.pieces.iter().any(|p| p.dist(t.v[0].p).abs() < tol) as usize;
+            }
+            if on * 2 >= all {
+                continue;
+            }
+        }
+        match crate::solid::Solid::new(&s) {
+            Some(f) => {
+                let mut p = Piece::new(Shape::Solid(std::sync::Arc::new(f)));
+                let mat = s.tris[0].mat;
+                p.mat = mat.filter(|_| s.tris.iter().all(|t| t.mat == mat));
+                out.push(p);
+            }
+            None => rest.merge(&s),
+        }
+    }
+    (out, rest)
+}
+
 fn cut_pieces(a: &Mesh, b: &Mesh) -> Vec<crate::sdf::Piece> {
     use crate::sdf::{Field, Piece};
     if a.pieces.is_empty() || b.pieces.is_empty() {
@@ -1360,7 +1399,7 @@ impl Ctx {
                         for t in &ma.tris {
                             *count.entry(t.part).or_default() += 1;
                         }
-                        if let Some((&main, _)) = count.iter().max_by_key(|(_, n)| **n) {
+                        if let Some((&main, _)) = count.iter().max_by_key(|(p, n)| (**n, std::cmp::Reverse(**p))) {
                             for t in r.tris.iter_mut() {
                                 if !count.contains_key(&t.part) {
                                     t.part = main;
@@ -1988,24 +2027,23 @@ impl Ctx {
         let mut add: Vec<Piece> = Vec::new();
         let mut rest = Mesh::new();
         for m in &parts {
-            if m.pieces.is_empty() {
-                rest.merge(m);
-            } else {
-                add.extend(m.pieces.iter().cloned());
-            }
+            let (p, r) = melt_pieces(m);
+            add.extend(p);
+            rest.merge(&r);
         }
         if !rest.tris.is_empty() {
-            self.warnings.push(format!("line {}: blend: a part made by bend, taper, wrinkle, sweep, loft, text or a cut is added as it is, not melted", at.0));
+            self.warnings.push(format!("line {}: blend: a part with an open surface (a hole or a single sheet) is added as it is, not melted", at.0));
         }
         let mut cut: Vec<Piece> = Vec::new();
         for m in &cuts {
-            if m.pieces.is_empty() {
-                return err(at, "blend cut: use basic shapes (box, sphere, cylinder, capsule, cushion, extrude, lathe ...)");
+            let (p, r) = melt_pieces(m);
+            if !r.tris.is_empty() || p.is_empty() {
+                return err(at, "blend cut: the shape must be closed (no holes or single sheets)");
             }
-            cut.extend(m.pieces.iter().cloned());
+            cut.extend(p);
         }
         if add.is_empty() {
-            return err(at, "blend: needs basic shapes (box, sphere, cylinder, capsule, torus, cushion, extrude, lathe, beam, rod)");
+            return err(at, "blend: needs closed shapes (basic shapes, loft, sweep, cuts); an open surface cannot be melted");
         }
         let f = Field::new(add, cut, r.max(0.0), rc.max(0.0));
         let (lo, hi) = f.bounds();

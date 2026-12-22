@@ -9,9 +9,13 @@
   ETC1S encoder, no extra tools). three.js reads them with `KTX2Loader`.
 - **Detail per part:** `.detail(low | medium | high | full | number)` sets how closely one shape
   keeps its curves; before, `set compact` was for the whole model only.
+- **Smooth joins for every closed shape:** `blend()` and its `cut:` now melt lofts, sweeps, cuts, bent
+  and subdivided shapes too (before: added unmelted, or left out when grouped with a basic shape).
+  New example `controller.meshora`.
+- Same script, same file: `.subdivide` gave slightly different numbers on every run.
 - `examples/gaming_chair.meshora` rebuilt from scratch: a sculpted bucket seat and backrest with
   padded panels, quilting, piping, stitches, pillows on elastic bands, hinges, 4D armrests and a
-  new base. More detail costs size: 7,274 -> 21,853 triangles, 417 -> 992 KB (web 200 -> 530 KB).
+  new base. More detail costs size: 7,274 -> 16,108 triangles, 417 -> 854 KB (web 200 -> 476 KB).
 - `loft([ring, ring, ...])` with rings of 3D points: joined point to point, so sections can be
   hollow, tilted or curved. Texture follows the surface without patches.
 - Lists: `list[i]`, `list[-1]`, `len(list)`, `a + b`; `spline` smooths tables (rows of 4 or more numbers).

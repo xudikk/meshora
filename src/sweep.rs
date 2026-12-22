@@ -492,7 +492,11 @@ fn loop_once(m: &Mesh) -> Mesh {
     }
     let mut nbrs: Vec<Vec<usize>> = vec![Vec::new(); pos.len()];
     let mut bnd: Vec<Vec<usize>> = vec![Vec::new(); pos.len()];
-    for (&(a, b), opp) in &edges {
+    // in a fixed order: sums of the same numbers in another order differ in the last digit,
+    // and the same script must give the same file
+    let mut sorted: Vec<_> = edges.iter().collect();
+    sorted.sort_unstable_by_key(|e| *e.0);
+    for (&(a, b), opp) in sorted {
         nbrs[a].push(b);
         nbrs[b].push(a);
         if opp.len() != 2 {

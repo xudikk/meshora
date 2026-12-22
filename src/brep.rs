@@ -640,7 +640,7 @@ impl Ctx<'_> {
                         *count.entry(*t as i64).or_insert(0usize) += 1;
                     }
                 }
-                let main = count.into_iter().max_by_key(|(_, n)| *n).map(|(t, _)| t as f64).unwrap_or(0.0);
+                let main = count.into_iter().max_by_key(|(t, n)| (*n, std::cmp::Reverse(*t))).map(|(t, _)| t as f64).unwrap_or(0.0);
                 for (_, t) in acc.tris.iter_mut() {
                     if *t < 0.0 {
                         *t = main;

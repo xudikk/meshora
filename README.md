@@ -34,7 +34,7 @@ and error messages that point to the line and suggest the fix (`unknown method '
   (revolve), `sweep` (a profile along a 3D path, with twist and taper), `loft` (smooth skin through
   stacked sections) and `.subdivide()` smoothing. Paths from `spline`, `bezier` and `arc`.
   Soft goods: `cushion` pillows, `.bend`, `.taper`, `.wrinkle`; bars between points with `beam`/`rod`.
-- **Moulded shapes:** `blend(seat, bolsters, stripe, r: 3cm)` melts basic shapes into one smooth
+- **Moulded shapes:** `blend(seat, bolsters, stripe, r: 3cm)` melts closed shapes, lofts and sweeps included, into one smooth
   surface with soft fillets where they touch, keeping each part's material with a clean border;
   `cut:` carves soft grooves and slots. Cushions, car bodies, handles and creatures stop looking
   like blocks stacked on blocks.
@@ -227,10 +227,10 @@ JPEG encoding uses the `jpeg-encoder` crate, which is based in part on the work 
 
 ## Status
 
-Version 0.7, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
+Version 0.10, early. Spheres, cylinders, cones, tubes, capsules and lathe shapes get seamless
 wrapped UVs; flat parts use world-scale box projection. Known limits: `.fillet()` works on basic shapes, their
 cuts and gears, not on bent, swept or text shapes (use `round:` there or `.subdivide()`), heavy booleans
-with large spheres take close to a second. Planned: KTX2 textures, a WASM build.
+with large spheres take close to a second.
 
 ## License
 

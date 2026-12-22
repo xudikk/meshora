@@ -499,3 +499,29 @@ fn detail_is_set_per_shape() {
     assert_eq!(tris(".detail(high).detail(low)"), high);
     assert!(err("a = box(1, 1, 1).detail(huge)\nexport a").contains("low, medium, high"));
 }
+
+#[test]
+fn blend_melts_lofts_sweeps_and_cuts() {
+    let sec = "s(y, r) = for k in range(0, 360, 20): [r * cos(k), y, r * sin(k)]\n";
+    // a lofted horn growing out of a ball, melted: one closed part, no leftovers
+    let j = ok(&format!("{sec}horn = loft([s(0, 0.05), s(0.15, 0.04), s(0.3, 0.015)])\na = blend(sphere(0.1), horn, r: 3cm)\nexport a"));
+    assert_eq!(j["warnings"].as_array().unwrap().len(), 0, "{}", j["warnings"]);
+    assert_eq!((j["check"]["parts"].as_u64(), j["check"]["closed_parts"].as_u64()), (Some(1), Some(1)), "{}", j["check"]);
+    let h = j["size_m"][1].as_f64().unwrap();
+    assert!((h - 0.4).abs() < 0.01, "{h}");
+    // a loft next to a basic shape in one group is not lost, and it can carve too
+    let j = ok(&format!("{sec}both = sphere(0.1) + loft([s(0, 0.05), s(0.3, 0.02)])\na = blend(both, r: 2cm, cut: sweep(circle(0.02), [[-0.2, 0.05, 0], [0.2, 0.05, 0]]))\nexport a"));
+    assert!(j["size_m"][1].as_f64().unwrap() > 0.38, "{}", j["size_m"]);
+    // an open sheet stays as it is, with a word about it
+    let r = build("a = blend(sphere(0.1), plane(0.5, 0.5), r: 1cm)\nexport a", BuildOpts::default());
+    assert!(r.report.contains("open surface"), "{}", r.report);
+}
+
+#[test]
+fn same_script_same_file() {
+    for f in ["examples/shapes.meshora", "examples/library/bed.meshora"] {
+        let src = std::fs::read_to_string(format!("{}/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let glb = || build(&src, BuildOpts::default()).glb.unwrap();
+        assert!(glb() == glb(), "{f} differs from run to run");
+    }
+}

@@ -78,19 +78,20 @@ export shell
 ```
 
 Panels, piping (`sweep`) and `stitches` that reuse the same table follow the same surface;
-`examples/gaming_chair.meshora` is built this way. A loft cannot go into `blend()`, but it can be cut with `-`.
+`examples/gaming_chair.meshora` is built this way. A loft can be cut with `-` and melted into other shapes with `blend()`.
 
 ## Smooth, moulded shapes: blend()
 
-`blend(a, b, c, r: 2cm)` melts basic shapes into one smooth surface: where parts touch or come
+`blend(a, b, c, r: 2cm)` melts shapes into one smooth surface: where parts touch or come
 within `r` of each other they flow together with a soft fillet, the way upholstery, moulded
 plastic, cast metal and living things look. Each area keeps the material of the part it came from,
 with a clean border, so a red stripe or a pillow inside the blend is part of the same surface.
 
-- Works on basic shapes and anything moved, rotated, scaled or mirrored from them: box, sphere,
-  cylinder, cone, tube, torus, capsule, cushion, extrude, lathe, beam, rod, and earlier blends.
-  Parts made by bend, taper, wrinkle, sweep, loft, text or a boolean cut are added unchanged
-  (with a warning); bend or taper the blended result instead.
+- Works on every closed shape: box, sphere, cylinder, cone, tube, torus, capsule, cushion, extrude,
+  lathe, beam, rod, earlier blends, and also lofts, sweeps, cuts, bent, tapered, wrinkled or
+  subdivided shapes (see `examples/controller.meshora`: lofted grips growing out of a body).
+  Only an open surface (a single sheet, a shape with a hole in its skin) is added unchanged, with a
+  warning. Creases sharper than the grid get a little softer: keep crisp panels outside the blend.
 - `cut: groove` (or `cut: [a, b]`) carves shapes out with soft edges (`cut_r:` sets their
   rounding, default r / 2): seams, slots, finger grips.
 - `.blend(r)` melts the parts of one shape, e.g. `(seat + bolsters).blend(3cm)`.
@@ -189,7 +190,7 @@ at the model from all sides and fix it without another try.
 - `bolt(d, length, pitch: ISO, thread: auto, head: hex)`: ISO bolt along Y, head up: d = 8mm for M8, length under the head; head: hex or socket (Allen); thread = threaded length from the tip (default: all of a short bolt, 2d + 6 mm of a long one)
 - `nut(d, pitch: ISO, clear: 0, h: 0.8 d)`: hex nut with an inner thread; clear: 0.2mm widens it for a 3D-printed fit
 - `washer(d)`: flat washer for an M-d bolt (ISO 7089 sizes)
-- `blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)`: melt basic shapes into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly
+- `blend(a, b, ..., r: 2cm, cut: none, cut_r: r/2, detail: auto)`: melt closed shapes (basic ones, lofts, sweeps, cuts) into one smooth surface with soft fillets where they touch; each area keeps its part's material; cut: shapes carved out softly
 - `union(a, b, ...)`: true boolean union (removes hidden inner faces)
 - `group(a, b, ...)`: combine shapes without cutting (same as a + b)
 - `range(n) / range(from, to, step: 1)`: list of numbers: range(4) = [0, 1, 2, 3], range(0, 1, 0.25) = [0, 0.25, 0.5, 0.75] (end not included)

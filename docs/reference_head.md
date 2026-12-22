@@ -78,19 +78,20 @@ export shell
 ```
 
 Panels, piping (`sweep`) and `stitches` that reuse the same table follow the same surface;
-`examples/gaming_chair.meshora` is built this way. A loft cannot go into `blend()`, but it can be cut with `-`.
+`examples/gaming_chair.meshora` is built this way. A loft can be cut with `-` and melted into other shapes with `blend()`.
 
 ## Smooth, moulded shapes: blend()
 
-`blend(a, b, c, r: 2cm)` melts basic shapes into one smooth surface: where parts touch or come
+`blend(a, b, c, r: 2cm)` melts shapes into one smooth surface: where parts touch or come
 within `r` of each other they flow together with a soft fillet, the way upholstery, moulded
 plastic, cast metal and living things look. Each area keeps the material of the part it came from,
 with a clean border, so a red stripe or a pillow inside the blend is part of the same surface.
 
-- Works on basic shapes and anything moved, rotated, scaled or mirrored from them: box, sphere,
-  cylinder, cone, tube, torus, capsule, cushion, extrude, lathe, beam, rod, and earlier blends.
-  Parts made by bend, taper, wrinkle, sweep, loft, text or a boolean cut are added unchanged
-  (with a warning); bend or taper the blended result instead.
+- Works on every closed shape: box, sphere, cylinder, cone, tube, torus, capsule, cushion, extrude,
+  lathe, beam, rod, earlier blends, and also lofts, sweeps, cuts, bent, tapered, wrinkled or
+  subdivided shapes (see `examples/controller.meshora`: lofted grips growing out of a body).
+  Only an open surface (a single sheet, a shape with a hole in its skin) is added unchanged, with a
+  warning. Creases sharper than the grid get a little softer: keep crisp panels outside the blend.
 - `cut: groove` (or `cut: [a, b]`) carves shapes out with soft edges (`cut_r:` sets their
   rounding, default r / 2): seams, slots, finger grips.
 - `.blend(r)` melts the parts of one shape, e.g. `(seat + bolsters).blend(3cm)`.

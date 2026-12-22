@@ -25,6 +25,8 @@ pub enum Shape {
     Lathe { poly: Vec<[f64; 2]> },
     /// an earlier blend, so blends can be placed and blended again
     Blend(Arc<Field>),
+    /// any closed mesh (loft, sweep, cut, subdivided shape)
+    Solid(Arc<crate::solid::Solid>),
     /// `base` with some of its edges rounded or chamfered (see EdgeOp)
     Edged { base: Arc<Shape>, op: Arc<EdgeOp> },
 }
@@ -340,6 +342,7 @@ impl Piece {
         let t = match &*self.shape {
             Shape::Tube { t, .. } => *t,
             Shape::Torus { small, .. } => small * 2.0,
+            Shape::Solid(s) => s.thin,
             _ => d.x.min(d.y).min(d.z),
         };
         t * self.k
@@ -587,6 +590,7 @@ impl Shape {
             }
             Shape::Lathe { poly } => poly_dist(poly, len2(p.x, p.z), p.y),
             Shape::Blend(f) => f.dist(p),
+            Shape::Solid(s) => s.dist(p),
             Shape::Edged { base, op } => op.apply(base, p),
         }
     }
@@ -633,6 +637,7 @@ impl Shape {
                 (v3(-rmax, ylo, -rmax), v3(rmax, yhi, rmax))
             }
             Shape::Blend(f) => f.bounds(),
+            Shape::Solid(s) => s.bounds(),
             Shape::Edged { base, .. } => base.bounds(),
         }
     }
@@ -663,6 +668,16 @@ impl Piece {
             }
             return;
         }
+        if let (Shape::Solid(s), None) = (self.shape.core(), mat) {
+            for (m, d) in s.per_material(self.inv.point(p)) {
+                let d = d * self.k * k;
+                match out.iter_mut().find(|x| x.0 == m) {
+                    Some(x) => x.1 = x.1.min(d),
+                    None => out.push((m, d)),
+                }
+            }
+            return;
+        }
         let d = self.dist(p) * k;
         match out.iter_mut().find(|x| x.0 == mat) {
             Some(x) => x.1 = x.1.min(d),
@@ -675,6 +690,9 @@ impl Piece {
             if let Some(m) = f.material(self.inv.point(p)) {
                 return Some(m);
             }
+        }
+        if let (Shape::Solid(s), None) = (self.shape.core(), self.mat) {
+            return s.material(self.inv.point(p)).flatten();
         }
         self.mat
     }
@@ -736,6 +754,7 @@ impl Field {
         fn of(s: &Shape) -> f64 {
             match s {
                 Shape::Super { .. } => 2.5,
+                Shape::Solid(_) => 1.3,
                 Shape::Blend(f) => f.slack(),
                 Shape::Edged { base, .. } => of(base),
                 _ => 1.0,
@@ -1127,7 +1146,7 @@ pub fn paint(f: &Field, m: &mut Mesh) {
         out
     };
     let best = |v: &[(Option<usize>, f64)]| v.iter().fold((None, f64::INFINITY), |b, x| if x.1 < b.1 { (x.0, x.1) } else { b }).0;
-    let one_mat = f.add.iter().all(|p| p.mat == f.add[0].mat && p.shape.field().is_none());
+    let one_mat = f.add.iter().all(|p| p.mat == f.add[0].mat && p.shape.field().is_none() && !(p.mat.is_none() && matches!(p.shape.core(), Shape::Solid(_))));
     let mut tris = std::mem::take(&mut m.tris);
     let mut parts: Vec<Vec<Tri>> = Vec::new();
     // nearest distances once per shared corner (a corner sits in about six triangles)
@@ -1256,11 +1275,20 @@ pub fn finish_sharp(f: &Field, m: &mut Mesh, h: f64, grain: usize) {
 
 /// Exact normals from the field and box UVs.
 pub fn finish(f: &Field, m: &mut Mesh, h: f64, grain: usize) {
+    // a mesh inside bends a little at each of its triangles: read the slope over a wider step
+    fn meshed(f: &Field) -> bool {
+        f.add.iter().chain(&f.cut).any(|p| match p.shape.core() {
+            Shape::Solid(_) => true,
+            Shape::Blend(f) => meshed(f),
+            _ => false,
+        })
+    }
+    let step = if meshed(f) { h * 0.6 } else { h * 0.1 };
     crate::par::chunks(&mut m.tris, |_, ch| {
         for t in ch.iter_mut() {
             let fallback = t.face_normal();
             for v in t.v.iter_mut() {
-                let g = f.grad(v.p, h * 0.1);
+                let g = f.grad(v.p, step);
                 v.n = if g.len() > 1e-12 { g.norm() } else { fallback };
                 v.uv = box_uv(v.p, v.n, grain);
             }

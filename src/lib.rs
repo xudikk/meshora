@@ -31,6 +31,7 @@ pub mod photo;
 pub mod prim;
 pub mod render;
 pub mod sdf;
+pub mod solid;
 pub mod sweep;
 pub mod text;
 

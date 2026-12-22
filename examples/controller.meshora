@@ -1,0 +1,22 @@
+// Handheld controller body: two lofted grips and a swept strap loop melted into one shell.
+// blend() takes any closed shape: lofts, sweeps and cuts melt like boxes and spheres do.
+set name = "controller"
+shell = plastic(#7d8596, rough: 0.35)
+dark  = plastic(#1b1c20, rough: 0.5)
+red   = plastic(#c4161c, rough: 0.35)
+
+// one oval section of a grip: centre c, half width a, half height b, turned by t degrees
+sec(c, a, b, t) = for k in range(0, 360, 15): [c[0] + a * cos(k), c[1] + b * sin(k) * cos(t), c[2] + b * sin(k) * sin(t)]
+grip = loft([sec([0.045, 0, -0.01], 0.026, 0.02, 0), sec([0.056, -0.004, 0.02], 0.023, 0.019, 5), sec([0.066, -0.01, 0.045], 0.019, 0.0165, 15), sec([0.072, -0.018, 0.066], 0.013, 0.0115, 25), sec([0.073, -0.022, 0.074], 0.006, 0.005, 30)]).mat(shell)
+body = extrude(rect(0.12, 0.07, round: 0.03), 0.034, round: 12mm).rotate(90, 0, 0).move(0, 0, -0.01).mat(shell)
+strap = sweep(circle(0.005), spline([[-0.03, 0.0, -0.04], [0, 0.004, -0.058], [0.03, 0.0, -0.04]])).mat(dark)
+case = blend(body, grip.mirror(x), strap, r: 1.6cm)
+
+// controls sit on the shell
+stick  = (cylinder(0.011, 0.004, round: 1.5mm).move(0, 0.0195, 0) + cylinder(0.004, 0.010).move(0, 0.024, 0) + cylinder(0.0085, 0.004, round: 1.5mm).move(0, 0.030, 0)).mat(dark).detail(high)
+sticks = stick.move(0.022, -0.001, 0.006).mirror(x)
+pad    = (box(0.022, 0.006, 0.0075, round: 1.5mm) + box(0.0075, 0.006, 0.022, round: 1.5mm)).move(-0.046, 0.0185, -0.018).mat(dark)
+knob   = cylinder(0.0045, 0.006, round: 1.5mm).move(0.0085, 0, 0).mat(red).radial(4)
+knobs  = knob.rotate(0, 0, -8).move(0.045, 0.020, -0.016)
+all    = (case + sticks + pad + knobs).ground()
+export all
