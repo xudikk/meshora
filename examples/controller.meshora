@@ -1,6 +1,7 @@
 // Handheld controller body: two lofted grips and a swept strap loop melted into one shell.
 // blend() takes any closed shape: lofts, sweeps and cuts melt like boxes and spheres do.
 set name = "controller"
+set compact = low
 shell = plastic(#7d8596, rough: 0.35)
 dark  = plastic(#1b1c20, rough: 0.5)
 red   = plastic(#c4161c, rough: 0.35)
@@ -16,7 +17,7 @@ case = blend(body, grip.mirror(x), strap, r: 1.6cm)
 stick  = (cylinder(0.011, 0.004, round: 1.5mm).move(0, 0.0195, 0) + cylinder(0.004, 0.010).move(0, 0.024, 0) + cylinder(0.0085, 0.004, round: 1.5mm).move(0, 0.030, 0)).mat(dark).detail(high)
 sticks = stick.move(0.022, -0.001, 0.006).mirror(x)
 pad    = (box(0.022, 0.006, 0.0075, round: 1.5mm) + box(0.0075, 0.006, 0.022, round: 1.5mm)).move(-0.046, 0.0185, -0.018).mat(dark)
-knob   = cylinder(0.0045, 0.006, round: 1.5mm).move(0.0085, 0, 0).mat(red).radial(4)
-knobs  = knob.rotate(0, 0, -8).move(0.045, 0.020, -0.016)
+knob   = cylinder(0.0045, 0.009, round: 1.5mm).move(0.0085, 0, 0).mat(red).radial(4)
+knobs  = knob.rotate(0, 0, -8).move(0.045, 0.0204, -0.016)
 all    = (case + sticks + pad + knobs).ground()
 export all
