@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `examples/gaming_chair.meshora` rebuilt from scratch: a sculpted bucket seat and backrest with
+  padded panels, quilting, piping, stitches, pillows on elastic bands, hinges, 4D armrests and a
+  new base. More detail costs size: 7,274 -> 21,853 triangles, 417 -> 992 KB (web 200 -> 530 KB).
+- `loft([ring, ring, ...])` with rings of 3D points: joined point to point, so sections can be
+  hollow, tilted or curved. Texture follows the surface without patches.
+- Lists: `list[i]`, `list[-1]`, `len(list)`, `a + b`; `spline` smooths tables (rows of 4 or more numbers).
+
 ## 0.9.0 (2026-12-21)
 
 ### Faster

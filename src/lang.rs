@@ -211,6 +211,8 @@ enum Expr {
     Call(String, Vec<Arg>),
     Method(Box<Node>, String, Vec<Arg>),
     Bin(char, Box<Node>, Box<Node>),
+    /// `list[i]`: item i, counted from 0 (-1 = the last one)
+    Index(Box<Node>, Box<Node>),
     Neg(Box<Node>),
     /// `for i in <iter>: body`; iter is a count, a list, or `a..b` (end excluded)
     For(String, Box<Node>, Option<Box<Node>>, Box<Node>),
@@ -425,7 +427,19 @@ impl Parser {
     }
     fn postfix(&mut self) -> Result<Node, Error> {
         let mut e = self.primary()?;
-        while *self.peek() == Tok::Sym('.') {
+        while matches!(self.peek(), Tok::Sym('.') | Tok::Sym('[')) {
+            if *self.peek() == Tok::Sym('[') {
+                // list[i]; a list right after another list item is a forgotten comma
+                if matches!(e.e, Expr::List(_) | Expr::Num(_)) {
+                    break;
+                }
+                let pos = self.pos();
+                self.next();
+                let i = self.expr()?;
+                self.expect(']')?;
+                e = Node { e: Expr::Index(Box::new(e), Box::new(i)), pos };
+                continue;
+            }
             self.next();
             let pos = self.pos();
             let name = match self.next().t {
@@ -650,7 +664,7 @@ struct FuncDef {
 
 /// Names the script cannot take for its own definitions.
 const BUILTINS: &[&str] = &[
-    "abs", "arc", "beam", "bezier", "blend", "box", "capsule", "circle", "cone", "cos", "cube", "cushion", "cylinder", "extrude", "group", "label", "lathe", "loft",
+    "abs", "arc", "beam", "bezier", "blend", "box", "capsule", "circle", "cone", "cos", "cube", "cushion", "cylinder", "extrude", "group", "label", "lathe", "len", "loft",
     "max", "melt", "min", "ngon", "pillow", "pipe", "plane", "polygon", "prism", "ramp", "rect", "revolve", "ring", "rod", "round", "sin", "sphere", "spline",
     "sqrt", "stitch", "stitches", "sweep", "text", "torus", "tube", "union", "wedge", "range", "for", "in", "export", "set", "pi",
     "gear", "thread", "bolt", "screw", "nut", "washer",
@@ -690,8 +704,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("beam(from, to, size: 0.03, round: 0)", "square bar between two 3D points: frames, X-legs, braces, rails"),
     ("rod(from, to, r: 0.015)", "round bar between two 3D points: poles, pipes, struts"),
     ("sweep(profile, path, closed: 0, twist: 0, scale: 1, smooth: 40)", "push a 2D profile along a 3D path: pipes, rails, frames, handles, cables"),
-    ("loft([section, ...], [height, ...], smooth: 1)", "skin between 2D sections stacked along Y, curved through them: bottles, vases, organic shapes"),
-    ("spline(points, seg: 8, closed: 0)", "smooth curve through points (2D or 3D) for paths and profiles"),
+    ("loft([section, ...], [height, ...], smooth: 1)", "skin between 2D sections stacked along Y, curved through them: bottles, vases, organic shapes. Rings of 3D points (every ring with the same number of points, no heights) are joined point to point, so a section can be hollow, tilted or curved: seats, car bodies, upholstery panels"),
+    ("spline(points, seg: 8, closed: 0)", "smooth curve through points (2D or 3D) for paths and profiles; rows of 4 or more numbers give a smooth table (one curve per column)"),
     ("bezier(p0, p1, p2, p3, seg: 16)", "cubic curve from p0 to p3 with two control points"),
     ("arc(r, from: 0, to: 90, seg: 12)", "2D points on a circular arc (degrees)"),
     ("text(\"Hello\", size: 0.1, depth: 0.01, align: center, spacing: 0, line: 1)", "letters and signs ($ € № ©, Latin with o' g', Cyrillic) centred on the origin facing +Z; size = capital height in m; depth 0 = flat decal; \\n for a new line"),
@@ -705,6 +719,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("union(a, b, ...)", "true boolean union (removes hidden inner faces)"),
     ("group(a, b, ...)", "combine shapes without cutting (same as a + b)"),
     ("range(n) / range(from, to, step: 1)", "list of numbers: range(4) = [0, 1, 2, 3], range(0, 1, 0.25) = [0, 0.25, 0.5, 0.75] (end not included)"),
+    ("len(list)", "how many items a list has; list[0] is the first item, list[-1] the last, a + b joins two lists"),
     ("sqrt(x) sin(deg) cos(deg) min(a,b) max(a,b) abs(x) round(x)", "math helpers; pi is defined"),
 ];
 
@@ -769,7 +784,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
 const FN_NAMES: &[&str] = &[
     "box", "sphere", "cylinder", "cone", "tube", "torus", "capsule", "plane", "wedge", "prism", "extrude", "lathe", "rect", "circle", "ngon",
     "gear", "thread", "bolt", "screw", "nut", "washer",
-    "union", "group", "blend", "sweep", "loft", "spline", "bezier", "arc", "range", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
+    "union", "group", "blend", "sweep", "loft", "spline", "bezier", "arc", "range", "len", "sqrt", "sin", "cos", "min", "max", "abs", "round", "plain", "paint", "plastic", "wood", "leather", "fabric", "metal",
     "chrome", "concrete", "marble", "rubber", "glass", "neon", "emissive", "brick", "tiles",
 ];
 const METHOD_NAMES: &[&str] = &[
@@ -1096,6 +1111,21 @@ impl Ctx {
                 Value::Num(x) => Ok(Value::Num(-x)),
                 v => err(n.pos, format!("cannot negate {}", v.kind())),
             },
+            Expr::Index(l, i) => {
+                let (l, i) = (self.eval(l)?, self.eval(i)?);
+                match (l, i) {
+                    (Value::List(l), Value::Num(x)) => {
+                        let len = l.len() as f64;
+                        let k = if x < 0.0 { x + len } else { x };
+                        if k.fract() != 0.0 || k < 0.0 || k >= len {
+                            return err(n.pos, format!("list index {x} is outside the list: it has {} items, use 0 to {} (or -1 for the last)", l.len(), l.len().saturating_sub(1)));
+                        }
+                        Ok(l[k as usize].clone())
+                    }
+                    (Value::List(_), i) => err(n.pos, format!("a list index must be a whole number, got {}", i.kind())),
+                    (l, _) => err(n.pos, format!("[ ] picks an item from a list, but this is {}", l.kind())),
+                }
+            }
             Expr::Bin(op, a, b) => {
                 let va = self.eval(a)?;
                 let vb = self.eval(b)?;
@@ -1298,6 +1328,7 @@ impl Ctx {
                     Ok(Value::Num(x / y))
                 }
             }
+            ('+', Value::List(x), Value::List(y)) => Ok(Value::List(x.iter().chain(y.iter()).cloned().collect())),
             ('+', Value::Mesh(_), _) | ('-', Value::Mesh(_), _) | ('&', Value::Mesh(_), _) => {
                 let ma = self.want_mesh(a, at, "left side")?;
                 let mb = self.want_mesh(b, at, "right side")?;
@@ -1756,6 +1787,16 @@ impl Ctx {
                     Some(Value::List(l)) => l,
                     _ => return err(at, "loft: first argument is a list of 2D sections, e.g. [circle(0.2), rect(0.3, 0.3)]"),
                 };
+                // rings of 3D points: skinned as given, point i to point i
+                let is3d = matches!(secs.first(), Some(Value::List(r)) if matches!(r.first(), Some(Value::List(p)) if p.len() == 3));
+                if is3d {
+                    let mut rings = Vec::new();
+                    for s in &secs {
+                        rings.push(points3(s, at, "loft ring")?);
+                    }
+                    let caps = a.num_or(2, "caps", 1.0)? > 0.0;
+                    return crate::sweep::skin(&rings, caps).map(|m| Value::Mesh(Rc::new(m))).map_err(|e| Error { line: at.0, col: at.1, msg: e });
+                }
                 let mut sections = Vec::new();
                 for s in &secs {
                     sections.push(points(s, at, "loft section")?);
@@ -1778,6 +1819,29 @@ impl Ctx {
             "spline" => {
                 a.check_named(&["points", "seg", "closed"])?;
                 let p = a.get(0, "points").ok_or(Error { line: at.0, col: at.1, msg: "spline: missing points".into() })?;
+                // rows of 4 or more numbers: each column is curved on its own (tables of sizes)
+                if let Value::List(l) = &p {
+                    if let Some(Value::List(r0)) = l.first() {
+                        if r0.len() > 3 {
+                            let seg = a.num_or(1, "seg", 8.0)?.round().clamp(1.0, 64.0) as usize;
+                            let closed = a.num_or(2, "closed", 0.0)? > 0.0;
+                            let mut rows: Vec<Vec<f64>> = Vec::new();
+                            for r in l {
+                                match r {
+                                    Value::List(c) if c.len() == r0.len() && c.iter().all(|x| matches!(x, Value::Num(_))) => {
+                                        rows.push(c.iter().map(|x| if let Value::Num(n) = x { *n } else { 0.0 }).collect())
+                                    }
+                                    _ => return err(at, format!("spline: every row must hold {} numbers, like the first one", r0.len())),
+                                }
+                            }
+                            let cols: Vec<Vec<V3>> = (0..r0.len()).map(|c| {
+                                let col: Vec<V3> = rows.iter().map(|r| v3(r[c], 0.0, 0.0)).collect();
+                                crate::sweep::spline(&col, seg, closed)
+                            }).collect();
+                            return Ok(Value::List((0..cols[0].len()).map(|i| Value::List(cols.iter().map(|c| Value::Num(c[i].x)).collect())).collect()));
+                        }
+                    }
+                }
                 let flat = matches!(&p, Value::List(l) if l.first().map(|q| matches!(q, Value::List(c) if c.len() == 2)).unwrap_or(false));
                 let p = points3(&p, at, "spline")?;
                 let seg = a.num_or(1, "seg", 8.0)?.round().clamp(1.0, 64.0) as usize;
@@ -1844,6 +1908,10 @@ impl Ctx {
                     _ => x.round(),
                 }))
             }
+            "len" => match a.pos.first() {
+                Some(Value::List(l)) => Ok(Value::Num(l.len() as f64)),
+                _ => err(at, "len: give one list, e.g. len([1, 2, 3]) = 3"),
+            },
             "min" | "max" => {
                 let x = a.num(0, "a")?;
                 let y = a.num(1, "b")?;

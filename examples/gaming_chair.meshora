@@ -1,59 +1,151 @@
-// Racing-style gaming chair, sized like common retail models:
-// 1.30 m tall at the lowest seat setting, 0.68 m five-star base, seat 0.54 x 0.52 m at 0.50 m.
+// Racing-style gaming chair, real size: 1.35 m tall, seat at 0.50 m, 0.70 m five-star base.
+// The seat and the backrest are skins over measured cross-sections (loft with 3D rings), so
+// each is one sculpted bucket; padded panels, piping and stitches then follow the same surface.
 set name = "gaming_chair"
-black  = leather(color: #121214, rough: 0.38)
-red    = leather(color: #b3141b, rough: 0.34)
-nylon  = plastic(color: #151517, rough: 0.55)
-alu    = metal(color: #c9ccd0, rough: 0.28)
+set compact = low
+black  = leather(#17171a, rough: 0.46)
+quilt  = leather(#1d1d21, rough: 0.55)
+red    = leather(#b5121b, rough: 0.42)
+cord   = leather(#d21f28, rough: 0.5)
+thread = plastic(#d9d9d9, rough: 0.7)
+band   = fabric(#141416)
+nylon  = plastic(#17181a, rough: 0.55)
+gloss  = plastic(#0e0e10, rough: 0.22)
+steel  = metal(#26272a, rough: 0.45)
+alu    = metal(#c3c6cb, rough: 0.25, detail: 0)
 chromy = chrome()
-rubber = rubber(color: #1a1a1a)
-steel  = metal(color: #1b1b1d, rough: 0.45)
+tyre   = rubber(#161617)
 
-// --- base: five aluminium legs that narrow toward double-wheel casters
-leg    = box(0.29, 0.045, 0.06, round: 0.012).taper(0.55, along: x).move(0.17, 0.072, 0).rotate(0, 0, 5).mat(alu)
-cap    = box(0.045, 0.02, 0.05, round: 0.008).move(0.3, 0.075, 0).mat(nylon)
-wheel  = cylinder(0.025, 0.012, round: 3mm).rotate(90, 0, 0).move(0.315, 0.026, 0.013).mat(rubber).mirror(z)
-hood   = cylinder(0.027, 0.03, seg: 24).rotate(90, 0, 0).move(0.315, 0.034, 0).scale(1, 1, 1).mat(nylon)
-stem   = cylinder(0.006, 0.03).move(0.305, 0.065, 0).mat(chromy)
-base   = (leg + cap + wheel + hood + stem).radial(5)
-hub    = cylinder(0.06, 0.07, top: 0.045, round: 0).move(0, 0.1, 0).mat(alu)
-gas    = cylinder(0.025, 0.2).move(0, 0.235, 0).mat(chromy)
-cover  = tube(0.036, 0.13, 0.004).move(0, 0.2, 0).mat(nylon)
-ridges = torus(0.037, 0.0035).move(0, 0.15, 0).mat(nylon).array(6, 0, 0.018, 0)
-mech   = box(0.26, 0.055, 0.28, round: 0.01).move(0, 0.36, 0.01).mat(steel)
-lever  = rod([0.12, 0.36, 0.08], [0.3, 0.35, 0.14], 0.006).mat(chromy)
-knob   = cushion(0.035, 0.022, 0.05, soft: 0.6).move(0.305, 0.35, 0.145).mat(nylon)
-bracket = beam([0.2, 0.37, -0.08], [0.24, 0.46, -0.27], 0.035).mat(steel).mirror(x)
+// --- helpers
+mix(a, b, t) = a + (b - a) * t
+row(t, i, f) = for k in len(t[0]): mix(t[i][k], t[min(i + 1, len(t) - 1)][k], f)
+at(t, x) = row(t, round(x - x % 1), x % 1)     // table row between two entries
+drop(t) = 1 - sqrt(1 - min(max(t, 0), 1) * min(max(t, 0), 1))   // quarter-circle falloff 0..1
+puff(u) = 1 - (2 * u - 1) * (2 * u - 1) * (2 * u - 1) * (2 * u - 1)
+soft(v) = 0.45 * v + 0.55 * v / max(sqrt(abs(v)), 0.00001)
+mir(l) = l + (for i in range(8, -1, -1): [-l[i][0], l[i][1]])
 
-// --- seat: one soft moulded piece; blend() melts the pad, centre panel and side rolls
-// together with 2 cm fillets, so it reads as upholstery, not stacked blocks
-seatpad = cushion(0.48, 0.1, 0.5, soft: 0.28).move(0, 0.43, 0.02).mat(black)
-centre  = cushion(0.16, 0.028, 0.44, soft: 0.45).move(0, 0.478, 0.035).mat(red)
-roll    = capsule(0.055, 0.52).rotate(90, 0, 0).move(0.215, 0.475, 0.02).mat(red).mirror(x)
-thread  = plastic(color: #e8e8e8, rough: 0.6)
-seatstitch = stitches(rect(0.13, 0.41, round: 0.035), closed: 1).rotate(90, 0, 0).move(0, 0.4935, 0.035).mat(thread)
-seat    = blend(seatpad, centre, roll, r: 2cm) + seatstitch
+// Half cross-section of a bucket from the middle out to the ridge, round the side and back.
+// s = [half width, half width of the middle, bolster height, surface, back]
+half(s) = [[0.02, s[3]], [s[1] * 0.75, s[3]], [s[1], s[3] + 0.004], [mix(s[1], s[0] - 0.026, 0.55), s[3] + s[2] * 0.55], [s[0] - 0.026, s[3] + s[2]], [s[0] - 0.004, s[3] + s[2] - 0.02], [s[0], mix(s[3] + s[2], s[4], 0.55)], [s[0] - 0.012, s[4] + 0.008], [s[0] - 0.06, s[4]]]
+outline(s) = spline(mir(half(s)), 3, closed: 1)
 
-// --- backrest: racing shell with shoulder wings, neck, crown and harness slots,
-// blended into one moulded shell (slots are soft cuts), then curved
-outline = [[-0.24, 0], [0.24, 0], [0.26, 0.36], [0.28, 0.54], [0.19, 0.63], [0.14, 0.66], [0.14, 0.72], [0.17, 0.745], [0.17, 0.85], [0.14, 0.875], [-0.14, 0.875], [-0.17, 0.85], [-0.17, 0.745], [-0.14, 0.72], [-0.14, 0.66], [-0.19, 0.63], [-0.28, 0.54], [-0.26, 0.36]]
-slot    = box(0.045, 0.075, 0.3, round: 0.012).move(0.08, 0.69, 0).mirror(x)
-shell   = extrude(outline, 0.12, round: 0.04).mat(black)
-backcover = extrude(outline, 0.02, round: 0.008).scale(0.97, 0.98, 1).move(0, 0.008, -0.066).mat(nylon)
-wing    = extrude([[0.15, 0.04], [0.25, 0.04], [0.27, 0.36], [0.29, 0.54], [0.21, 0.61], [0.17, 0.54], [0.19, 0.36]], 0.07, round: 0.028).move(0, 0, 0.06).mat(red).mirror(x)
-stripes = extrude(rect(0.03, 0.5, round: 0.012), 0.012, round: 0.005).move(0.085, 0.33, 0.065).mat(red).mirror(x)
-head    = cushion(0.25, 0.1, 0.075, soft: 0.5).move(0, 0.79, 0.085).mat(black)
-lumbar  = cushion(0.32, 0.14, 0.1, soft: 0.5).move(0, 0.26, 0.1).mat(black)
-backstitch = stitches(rect(0.022, 0.485, round: 0.008), closed: 1).move(0.085, 0.33, 0.0718).mat(thread).mirror(x)
-back    = (blend(shell, wing, stripes, head, lumbar, r: 1.5cm, cut: slot) + backcover + backstitch).bend(20, along: x, toward: z)
-back    = back.rotate(-11, 0, 0).move(0, 0.46, -0.26)
+// --- backrest: one row every 8 cm from the bottom up
+backrows = spline([
+  [0.225, 0.122, 0.030, 0.030, -0.040], [0.235, 0.122, 0.052, 0.040, -0.040], [0.243, 0.121, 0.066, 0.048, -0.036],
+  [0.249, 0.120, 0.074, 0.049, -0.034], [0.256, 0.118, 0.078, 0.043, -0.036], [0.267, 0.116, 0.080, 0.035, -0.040],
+  [0.280, 0.114, 0.078, 0.029, -0.043], [0.284, 0.112, 0.064, 0.026, -0.043], [0.252, 0.110, 0.036, 0.026, -0.040],
+  [0.192, 0.108, 0.014, 0.028, -0.034], [0.168, 0.104, 0.006, 0.033, -0.028], [0.164, 0.100, 0.004, 0.036, -0.022]], 8)
+B0(r, a, b) = [r[0] - 0.09 * a - 0.02 * b, r[1] * (1 - 0.62 * a), r[2] * (1 - a), r[3] - 0.026 * a - 0.02 * b, r[4] + 0.02 * a + 0.02 * b]
+B(y) = B0(at(backrows, y * 100), drop((y - 0.78) / 0.10), drop((0.03 - y) / 0.03))
+ys = [0, 0.01, 0.02, 0.04] + range(0.07, 0.78, 0.03) + [0.79, 0.81, 0.83, 0.845, 0.86, 0.87, 0.876, 0.88]
+slot(g) = extrude(rect(0.044 + g, 0.082 + g, round: 0.014 + g / 2), 0.3)
+slots(g) = slot(g).rotate(0, 0, 14).move(0.082, 0.678, 0).mirror(x)
+bring(s, y) = for p in outline(s): [p[0], y, p[1]]
+backshell = (loft(for y in ys: bring(B(y), y)).mat(black) - slots(0).mat(nylon))
 
-// --- 4D armrests: post with a cover, padded top
-arm_post  = box(0.045, 0.2, 0.065, round: 0.01).move(0.295, 0.5, 0.0).mat(nylon)
-arm_inner = box(0.03, 0.08, 0.05, round: 0.006).move(0.295, 0.62, 0.0).mat(steel)
-arm_pad   = cushion(0.095, 0.035, 0.27, soft: 0.35).move(0.295, 0.675, 0.03).mat(nylon)
-arm_btn   = cylinder(0.008, 0.012).rotate(0, 0, 90).move(0.32, 0.55, 0.02).mat(chromy)
-arm_bar   = box(0.05, 0.02, 0.3, round: 0.005).move(0.26, 0.39, 0.0).mat(steel)
-arms      = (arm_post + arm_inner + arm_pad + arm_btn + arm_bar).mirror(x)
+// a padded strip on the inner face of a bolster: from the seam (u 0) to the ridge (u 1)
+strip(s, h, u0: 0) = strip2(s, h, s[1] + 0.004 + u0 * (s[0] - 0.04 - s[1]), s[3] + 0.001 + u0 * s[2])
+strip2(s, h, xa, za) = (for u in range(0, 1.01, 0.125): [mix(xa, s[0] - 0.034, u) - 0.5 * h * puff(u), mix(za, s[3] + s[2] - 0.002, u) + h * puff(u)]) + [[s[0] - 0.036, s[3] + s[2] - 0.02], [xa + 0.004, za - 0.012]]
+bstrip(s, y, h, u0) = for p in strip(s, h, u0): [p[0], y, p[1]]
+wingpad = loft(for i in 0..38: bstrip(B(0.03 + i * 0.016), 0.03 + i * 0.016, 0.011 - 0.006 * drop((i - 24) / 13) - 0.02 * drop((3 - i) / 3), 0.98 * drop((i - 24) / 13))).mat(red).mirror(x)
 
-export base, hub, gas, cover, ridges, mech, lever, knob, bracket, seat, back, arms
+// quilted middle: channels 5.5 cm apart, each ring a shallow V
+channel(t) = sqrt(sqrt(max(0, 1 - abs(2 * t - 1) * abs(2 * t - 1))))
+mid(w, z, h) = (for u in range(0, 1.01, 0.0625): [mix(-w, w, u), z + h * puff(u) - 0.003 * (1 - puff(u))]) + [[w * 0.95, z - 0.014], [-w * 0.95, z - 0.014]]
+bmid(p, y, s) = [p[0], y, p[1] + B(y)[3] - s[3]]
+bring2(s, y, h) = for p in mid(s[1] - 0.004, s[3], h): bmid(p, y + 0.22 * abs(p[0]), s)
+backpad = loft(for i in 0..81: bring2(B(0.04 + i * 0.0069), 0.04 + i * 0.0069, 0.012 * channel((i % 8) / 8) + 0.0015)).mat(quilt)
+
+// piping along the ridge, over the shoulders and round the head
+ridge(s) = [s[0] - 0.020, s[3] + s[2] + 0.001]
+turn(p, a, b) = [[p[0] - 0.012, p[1] + a * 0.55, p[2] + b * 0.55], [p[0] - 0.032, p[1] + a, p[2] + b]]
+loop(l) = l + (for i in 1..(len(l) + 1): [-l[-i][0], l[-i][1], l[-i][2]])   // the same path back down the other side
+bpipe(p, y) = [p[0], y, p[1]]
+backcord = sweep(circle(0.0032, seg: 8), loop((for y in ys: bpipe(ridge(B(y)), y)) + turn(bpipe(ridge(B(0.88)), 0.88), 0.002, 0))).mat(cord)
+
+rearpath(s, y) = [s[0] - 0.046, y, s[4] - 0.0025]
+rearcord = sweep(circle(0.003, seg: 8), loop((for y in ys: rearpath(B(y), y)) + turn(rearpath(B(0.88), 0.879), 0.002, 0))).mat(black)
+rstrip(s, y, h) = (for u in range(0, 1.01, 0.125): [0.094 - 0.024 * u, y, s[4] - 0.0012 - h * puff(u)]) + [[0.072, y, s[4] + 0.008], [0.092, y, s[4] + 0.008]]
+rearstripe = loft(for i in 0..19: rstrip(B(0.07 + i * 0.03), 0.07 + i * 0.03, 0.004)).mat(red).mirror(x)
+
+// thread along the inner edge of the red pads
+seam(s, y, u, w) = [mix(s[1], s[0] - 0.03, u) - 0.0045, y, s[3] + s[2] * u + w]
+backstitch = stitches(for i in 0..16: seam(B(0.07 + i * 0.03), 0.07 + i * 0.03, 0.14 + 0.5 * drop((i - 10) / 8), 0.0072), thick: 1.4mm).mat(thread).mirror(x)
+
+bezel = ((slots(0.012) - slots(-0.002)) & box(1, 2, 0.088).move(0, 0.4, -0.006)).mat(gloss)
+
+// --- pillows: seam piping all round, elastic bands that go where the real ones go
+pring(L, x, h, d, k) = for a in range(0, 360, 15): [x, h * soft(cos(a)) * k, d * soft(sin(a)) * k]
+pbody(L, h, w, d) = loft(for t in range(4, 180, 7.2): pring(L, -L * soft(cos(t)), h + w * cos(t) * cos(t), d, soft(sin(t))))
+pcord(L, h, w) = sweep(circle(0.0028, seg: 8), for t in range(0, 360, 8): [L * soft(cos(t)), (h + w * cos(t) * cos(t)) * soft(sin(t)), 0], closed: 1)
+neck   = (pbody(0.135, 0.046, 0.016, 0.034).mat(black) + pcord(0.137, 0.047, 0.016).mat(cord)).move(0, 0.772, 0.066)
+lumbar = (pbody(0.155, 0.078, 0.014, 0.036).mat(black) + pcord(0.157, 0.079, 0.014).mat(cord)).rotate(3, 0, 0).move(0, 0.20, 0.09)
+neckband = sweep(rect(0.002, 0.05, round: 0.8mm), spline([[0, 0.80, 0.07], [0, 0.85, 0.058], [0, 0.884, 0.024], [0, 0.886, 0.0], [0, 0.868, -0.022], [0, 0.80, -0.033], [0, 0.735, -0.0355], [0, 0.70, -0.034]], 5)).mat(band)
+lumbarband = sweep(rect(0.03, 0.002, round: 0.8mm), spline([[0.12, 0.20, 0.090], [0.166, 0.20, 0.108], [0.205, 0.20, 0.127], [0.226, 0.20, 0.131], [0.246, 0.20, 0.108], [0.2495, 0.20, 0.03], [0.234, 0.20, -0.026], [0.185, 0.20, -0.040], [0, 0.20, -0.0415]], 6)).mat(band).mirror(x)
+
+back = (backshell + wingpad + backpad + backcord + bezel + neck + lumbar + neckband + lumbarband + rearcord + rearstripe + backstitch).rotate(-12, 0, 0).move(0, 0.475, -0.225)
+
+// --- seat: same bucket lying down, one row every 6 cm from the back to the front
+seatrows = spline([
+  [0.232, 0.152, 0.018, 0.000, -0.080], [0.244, 0.152, 0.034, -0.004, -0.080], [0.254, 0.152, 0.046, -0.008, -0.080],
+  [0.260, 0.152, 0.052, -0.009, -0.080], [0.264, 0.152, 0.054, -0.006, -0.080], [0.266, 0.153, 0.053, -0.001, -0.080],
+  [0.267, 0.154, 0.049, 0.004, -0.080], [0.266, 0.156, 0.042, 0.007, -0.080], [0.262, 0.158, 0.034, 0.006, -0.079], [0.256, 0.158, 0.026, 0.002, -0.078]], 6)
+S0(r, a) = [r[0] - 0.05 * a, r[1] - 0.012 * a, r[2] * (1 - a), r[3] - 0.046 * a, r[4] + 0.018 * a]
+S(d) = S0(at(seatrows, d * 100), max(drop((d - 0.45) / 0.09), drop((0.03 - d) / 0.03)))
+ds = [0, 0.01, 0.03] + range(0.06, 0.45, 0.03) + [0.45, 0.47, 0.49, 0.51, 0.52, 0.53, 0.54]
+sring(s, d) = for p in outline(s): [p[0], p[1], d]
+sstrip(s, d, h, u0) = for p in strip(s, h, u0): [p[0], p[1], d]
+smid(p, d, s) = [p[0], p[1] + S(d)[3] - s[3], d]
+sring2(s, d, h) = for p in mid(s[1] - 0.004, s[3], h): smid(p, min(d + 0.2 * abs(p[0]), 0.535), s)
+seatshell = loft(for d in ds: sring(S(d), d)).mat(black)
+seatroll  = loft(for i in 0..26: sstrip(S(0.03 + i * 0.02), 0.03 + i * 0.02, 0.011 - 0.006 * drop((i - 15) / 10) - 0.02 * drop((2 - i) / 2), 0.97 * drop((i - 15) / 10))).mat(red).mirror(x)
+seatpad   = loft(for i in 0..57: sring2(S(0.03 + i * 0.0072), 0.03 + i * 0.0072, 0.012 * channel((i % 8) / 8) + 0.0015)).mat(quilt)
+spipe(p, d) = [p[0], p[1], d]
+seatcord  = sweep(circle(0.0032, seg: 8), loop((for d in range(0.07, 0.45, 0.03) + [0.45, 0.47, 0.49, 0.51, 0.525]: spipe(ridge(S(d)), d)) + turn(spipe(ridge(S(0.535)), 0.537), -0.008, 0.004))).mat(cord)
+seat = (seatshell + seatroll + seatpad + seatcord).move(0, 0.50, -0.26)
+
+
+// --- plastic pan and tilt mechanism under the seat
+pan    = box(0.43, 0.022, 0.44, round: 8mm).move(0, 0.413, 0).mat(nylon)
+mech   = blend(box(0.16, 0.045, 0.23, round: 1cm), box(0.10, 0.06, 0.12, round: 1cm).move(0, -0.008, -0.01), cylinder(0.034, 0.05).move(0, -0.02, 0), r: 1cm).move(0, 0.378, 0).mat(steel)
+wings  = box(0.36, 0.008, 0.05, round: 2mm).move(0, 0.400, 0.075).mat(steel) + box(0.36, 0.008, 0.05, round: 2mm).move(0, 0.400, -0.075).mat(steel)
+tension = cylinder(0.024, 0.035, round: 5mm).rotate(90, 0, 0).move(0, 0.375, 0.135).mat(gloss)
+lift   = rod([0.06, 0.38, 0.03], [0.255, 0.372, 0.06], 0.0045).mat(chromy) + extrude(spline([[-0.035, -0.008], [0, -0.012], [0.035, -0.009], [0.035, 0.009], [0, 0.012], [-0.035, 0.008]], 4, closed: 1), 0.012, round: 4mm).rotate(80, -8, 0).move(0.275, 0.370, 0.063).mat(nylon)
+
+// --- hinges that carry the backrest, with round covers, and the recline lever
+plate  = extrude(spline([[-0.13, -0.012], [-0.02, -0.02], [0.05, 0.01], [0.075, 0.10], [0.05, 0.13], [0.015, 0.115], [-0.005, 0.06], [-0.05, 0.022], [-0.13, 0.018]], 5, closed: 1), 0.010, round: 2mm).rotate(0, 90, 0)
+hinge  = plate.move(0.247, 0.435, -0.185).mat(steel) + cylinder(0.036, 0.018, round: 5mm).rotate(0, 0, 90).move(0.256, 0.462, -0.215).mat(nylon) + cylinder(0.013, 0.006, round: 2mm).rotate(0, 0, 90).move(0.267, 0.462, -0.215).mat(chromy)
+hinges = hinge.mirror(x)
+recline = extrude(spline([[-0.012, -0.012], [0.05, -0.010], [0.115, -0.002], [0.12, 0.012], [0.06, 0.012], [-0.012, 0.012]], 5, closed: 1), 0.012, round: 4mm).rotate(0, -90, 0).rotate(-14, 0, 0).move(0.275, 0.462, -0.215).mat(nylon)
+
+// --- 4D armrests: steel bracket, tapered housing, sliding post, soft pad
+bracket = sweep(rect(0.010, 0.06, round: 3mm), spline([[0.13, 0.398, 0.0], [0.25, 0.398, 0.0], [0.305, 0.402, 0.0], [0.322, 0.425, 0.0], [0.324, 0.50, 0.0]], 6)).mat(steel)
+housing = extrude([[-0.046, 0], [0.046, 0], [0.038, 0.17], [-0.038, 0.17]], 0.044, round: 11mm).rotate(0, 90, 0).move(0.324, 0.435, 0).mat(nylon)
+inset   = extrude([[-0.022, 0], [0.022, 0], [0.018, 0.10], [-0.018, 0.10]], 0.004, round: 1.5mm).rotate(0, 90, 0).move(0.346, 0.465, 0).mat(gloss)
+post    = box(0.022, 0.13, 0.052, round: 5mm).move(0.324, 0.605, 0).mat(steel)
+button  = box(0.010, 0.022, 0.018, round: 3mm).move(0.345, 0.58, 0.0).mat(chromy)
+padbase = box(0.062, 0.016, 0.14, round: 5mm).move(0.320, 0.672, 0.01).mat(gloss)
+padline = spline([[-0.040, -0.115], [0, -0.132], [0.040, -0.115], [0.046, -0.02], [0.041, 0.10], [0.022, 0.134], [-0.018, 0.136], [-0.040, 0.105], [-0.043, 0.0]], 5, closed: 1)
+armpad  = blend(extrude(padline, 0.030, round: 11mm).rotate(90, 0, 0), r: 4mm, cut: capsule(0.12, 0.5).rotate(90, 0, 0).move(0, 0.131, 0), cut_r: 1cm).move(0.318, 0.692, 0.015).mat(nylon)
+arms    = (bracket + housing + inset + post + button + padbase + armpad).mirror(x)
+
+// --- gas lift with a three-stage cover
+gas   = cylinder(0.014, 0.10).move(0, 0.325, 0).mat(chromy)
+stage(r, y, h) = lathe([[0, 0], [r, 0], [r * 0.95, h - 0.004], [r * 0.95 - 0.004, h], [0, h]]).move(0, y, 0)
+cover = (stage(0.036, 0.105, 0.075) + stage(0.030, 0.178, 0.062) + stage(0.024, 0.238, 0.055)).mat(nylon)
+
+// --- five-star base: arched, tapering legs, dark insets, twin-wheel casters
+legs1 = spline([[0.030, 0.034, 0.066, 0.116], [0.10, 0.030, 0.072, 0.108], [0.18, 0.026, 0.070, 0.098], [0.26, 0.022, 0.063, 0.087], [0.325, 0.020, 0.058, 0.079]], 3)
+legtop(x) = mix(0.1165, 0.0785, (x - 0.03) / 0.295) + 0.0022 * puff((x - 0.03) / 0.295)
+lsec(x, w, a, b) = [[x, a, -w * 0.72], [x, a, w * 0.72], [x, a + 0.004, w * 0.9], [x, mix(a, b, 0.45), w], [x, b - 0.007, w * 0.86], [x, b - 0.0015, w * 0.62], [x, b, 0], [x, b - 0.0015, -w * 0.62], [x, b - 0.007, -w * 0.86], [x, mix(a, b, 0.45), -w], [x, a + 0.004, -w * 0.9]]
+leg   = loft((for r in legs1: lsec(r[0], r[1], r[2], r[3])) + [lsec(0.334, 0.0165, 0.060, 0.076), lsec(0.338, 0.011, 0.063, 0.072)]).mat(alu)
+inlay = loft(for r in legs1: lsec(r[0] * 0.66 + 0.075, r[1] * 0.36, legtop(r[0] * 0.66 + 0.075) - 0.01, legtop(r[0] * 0.66 + 0.075) + 0.0026)).mat(gloss)
+hub   = lathe(spline([[0, 0.060], [0.036, 0.060], [0.050, 0.070], [0.052, 0.095], [0.044, 0.116], [0.036, 0.122], [0, 0.122]], 4)).mat(alu)
+wheel = (cylinder(0.029, 0.019, round: 5mm).mat(tyre) + cylinder(0.0175, 0.023, round: 2mm).mat(red) + cylinder(0.009, 0.026, round: 2mm).mat(nylon)).rotate(90, 0, 0).move(0, 0.029, 0.0175).mirror(z)
+fender = extrude(arc(0.034, 10, 185, seg: 16) + (for i in 0..17: [0.0305 * cos(185 - i * 175 / 16), 0.0305 * sin(185 - i * 175 / 16)]), 0.050, round: 1.2mm).move(0, 0.029, 0).mat(nylon)
+fork  = cylinder(0.0275, 0.011).rotate(90, 0, 0).move(0, 0.0295, 0).mat(nylon) + cylinder(0.010, 0.016).move(0.012, 0.064, 0).mat(nylon) + cylinder(0.0055, 0.012).move(0.012, 0.064, 0).mat(chromy)
+caster = (wheel + fender + fork).rotate(0, 35, 0).move(0.302, 0, 0.0)
+base  = (leg + inlay + caster).radial(5)
+
+export back, seat, pan, mech, wings, tension, lift, hinges, recline, arms, gas, cover, hub, base

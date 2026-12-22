@@ -58,6 +58,28 @@ top = for i in 6: bag(i * 0.52 - 1.3, 0.14, 0, a: 3)
 export bottom, top
 ```
 
+Lists: `rows[0]` is the first item, `rows[-1]` the last, `len(rows)` the count, `a + b` joins two
+lists. `spline` also curves whole tables: rows of 4 or more numbers are smoothed column by column.
+
+## Sculpted surfaces from cross-sections: loft() with 3D rings
+
+`loft([ring, ring, ...])` skins closed rings of 3D points, point i to point i, exactly where you
+put them. Every ring needs the same number of points; a ring may be hollow, tilted or bent, so
+one loft can be a bucket seat, a car body or a padded upholstery panel. Write one function for
+the cross-section and one table of sizes, then loop over the length:
+
+```
+sizes = spline([[0.20, 0.02, 0.03, 0.06], [0.26, 0.07, 0.04, 0.07], [0.24, 0.05, 0.03, 0.06], [0.14, 0.01, 0.03, 0.05]], 6)
+half(w, side, z, back) = [[0.02, z], [w * 0.5, z], [w - 0.03, z + side], [w, z + side - 0.03], [w - 0.02, -back]]
+both(l) = l + (for i in range(len(l) - 1, -1, -1): [-l[i][0], l[i][1]])
+slice(s, y) = for p in spline(both(half(s[0], s[1], s[2], s[3])), 3, closed: 1): [p[0], y, p[1]]
+shell = loft(for i in len(sizes): slice(sizes[i], i * 0.04)).mat(leather(#17171a))
+export shell
+```
+
+Panels, piping (`sweep`) and `stitches` that reuse the same table follow the same surface;
+`examples/gaming_chair.meshora` is built this way. A loft cannot go into `blend()`, but it can be cut with `-`.
+
 ## Smooth, moulded shapes: blend()
 
 `blend(a, b, c, r: 2cm)` melts basic shapes into one smooth surface: where parts touch or come

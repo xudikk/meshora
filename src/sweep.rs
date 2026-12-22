@@ -371,6 +371,91 @@ pub fn loft(sections: &[Vec<[f64; 2]>], heights_in: &[f64], caps: bool, smooth: 
     Ok(m)
 }
 
+/// Skin over closed rings of 3D points, joined point to point (all rings the same length).
+/// `caps` closes the two ends; the result faces outward when it is closed.
+pub fn skin(rings: &[Vec<V3>], caps: bool) -> Result<Mesh, String> {
+    let n = rings.first().map(|r| r.len()).unwrap_or(0);
+    if rings.len() < 2 || n < 3 {
+        return Err("loft: give at least 2 rings of 3 or more 3D points".into());
+    }
+    if let Some(i) = rings.iter().position(|r| r.len() != n) {
+        return Err(format!("loft: every ring needs the same number of points (ring 0 has {n}, ring {i} has {})", rings[i].len()));
+    }
+    // texture coordinates are lengths on the surface: along the ring from its first point
+    // (both ways, so the seam is on the far side) and from ring to ring
+    let across: Vec<Vec<f64>> = rings
+        .iter()
+        .map(|r| {
+            let mut c = vec![0.0];
+            for k in 0..n {
+                c.push(c[k] + (r[(k + 1) % n] - r[k]).len());
+            }
+            c
+        })
+        .collect();
+    let far = across[rings.len() / 2].iter().position(|c| *c > 0.62 * across[rings.len() / 2][n]).unwrap_or(n - 1);
+    let mut along = vec![0.0];
+    for (i, w) in rings.windows(2).enumerate() {
+        along.push(along[i] + (0..n).map(|k| (w[1][k] - w[0][k]).len()).sum::<f64>() / n as f64);
+    }
+    let v = |p: V3| vx(p, V3::ZERO);
+    let at = |i: usize, k: usize, wrap: bool| {
+        let mut x = vx(rings[i][k % n], V3::ZERO);
+        x.uv = [if wrap { across[i][k] - across[i][n] } else { across[i][k] }, -along[i]];
+        x
+    };
+    let mut m = Mesh::new();
+    for i in 0..rings.len() - 1 {
+        let w = &rings[i..i + 2];
+        for k in 0..n {
+            let k2 = (k + 1) % n;
+            let far = k >= far;
+            let (va, vb, vc, vd) = (at(i, k, far), at(i, k + 1, far), at(i + 1, k + 1, far), at(i + 1, k, far));
+            // split along the shorter diagonal, so tight curves keep their shape
+            let (a, b, c, d) = (w[0][k], w[0][k2], w[1][k2], w[1][k]);
+            if (a - c).len() <= (b - d).len() {
+                m.push(va, vb, vc);
+                m.push(va, vc, vd);
+            } else {
+                m.push(va, vb, vd);
+                m.push(vb, vc, vd);
+            }
+        }
+    }
+    let sides = m.tris.len();
+    if caps {
+        for (r, flip) in [(&rings[0], true), (&rings[rings.len() - 1], false)] {
+            let mid = r.iter().fold(V3::ZERO, |s, p| s + *p) / n as f64;
+            for k in 0..n {
+                let (a, b) = (r[k], r[(k + 1) % n]);
+                if flip {
+                    m.push(v(b), v(a), v(mid));
+                } else {
+                    m.push(v(a), v(b), v(mid));
+                }
+            }
+        }
+    }
+    let vol: f64 = m.tris.iter().map(|t| t.v[0].p.dot(t.v[1].p.cross(t.v[2].p))).sum();
+    if vol < 0.0 {
+        for t in m.tris.iter_mut() {
+            t.v.swap(1, 2);
+        }
+    }
+    m.smooth(50.0);
+    for t in m.tris[sides..].iter_mut() {
+        let f = t.face_normal();
+        for x in t.v.iter_mut() {
+            x.uv = box_uv(x.p, f, 0);
+        }
+    }
+    // padded panels and creases are detail the compact pass must not smooth away
+    for t in m.tris.iter_mut() {
+        t.fine = 2.5e-4;
+    }
+    Ok(m)
+}
+
 /// Loop subdivision (smooths and refines a triangle mesh). Boundaries stay in place.
 pub fn subdivide(m: &Mesh, levels: usize) -> Mesh {
     let mut cur = m.clone();

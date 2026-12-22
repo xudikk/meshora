@@ -429,3 +429,19 @@ fn stl_and_3mf() {
     let z = r.threemf.unwrap();
     assert!(z.starts_with(b"PK\x03\x04") && z.windows(16).any(|w| w == b"3D/3dmodel.model"));
 }
+
+#[test]
+fn lists_can_be_indexed_and_joined() {
+    ok("a = [0.1, 0.2] + [0.3]\nb = box(a[0], a[1], a[-1]).move(len(a), 0, 0)\nt = spline([[1, 2, 3, 4], [2, 3, 4, 5], [3, 4, 5, 6]], 4)\nc = box(t[4][0], t[-1][3], 1)\nexport b, c");
+    assert!(err("a = [1, 2]\nb = box(a[2], 1, 1)\nexport b").contains("use 0 to 1"));
+    assert!(err("b = extrude([[0, 0] [1, 0], [0, 1]], 0.1)\nexport b").contains("expected ','"));
+}
+
+#[test]
+fn loft_joins_hollow_3d_rings_point_to_point() {
+    // a U-shaped channel: 10 x 6 cm outside, 6 x 4 cm hollow, 1 m long
+    let r = ok("u(y) = [[-0.05, y, 0], [0.05, y, 0], [0.05, y, 0.06], [0.03, y, 0.06], [0.03, y, 0.02], [-0.03, y, 0.02], [-0.03, y, 0.06], [-0.05, y, 0.06]]\nc = loft(for i in 3: u(i * 0.5)).mat(plastic())\nexport c");
+    let size: Vec<f64> = r["size_m"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    assert!((size[0] - 0.1).abs() < 1e-6 && (size[1] - 1.0).abs() < 1e-6 && (size[2] - 0.06).abs() < 1e-6);
+    assert!(err("a = [[0, 0, 0], [1, 0, 0], [0, 0, 1]]\nb = loft([a, a + [[0, 1, 0]]])\nexport b").contains("same number of points"));
+}
