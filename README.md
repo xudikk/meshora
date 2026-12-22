@@ -5,7 +5,7 @@
 plus a PNG preview to check the result. One small Rust binary, no GPU, no Blender.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/hero.png" alt="Meshora: a short script becomes a textured 3D model. A sofa, barrel and crate, gear train, gaming PC, brick house and shield, all built with Meshora" width="100%" />
+  <img src="https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/hero.png" alt="Meshora: a short script becomes a textured 3D model. A gaming chair, lounge sofa, standing desk, bookshelf, drinks cooler and gaming PC, all built with Meshora" width="100%" />
 </p>
 
 ```
@@ -208,8 +208,6 @@ roughness / metallic / occlusion, normal, emission). For a live workflow, copy
 [`godot/addons/meshora`](godot/addons/meshora) into your project: `.meshora` scripts then import
 like models and re-import when you edit them.
 
-![The four example models rendered in Godot 4.3](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/godot.jpg)
-
 ### Use from Claude / other MCP clients
 
 ```json
@@ -234,9 +232,9 @@ They are the files of `examples/` and `examples/library/`. Browse them in 3D on 
 
 ![Example library](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/library.jpg)
 
-| | |
-|---|---|
-| ![sofa](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/sofa.png) | ![desk](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/desk.png) |
+| | | |
+|---|---|---|
+| ![Gaming chair](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/gaming_chair.png) | ![Lounge sofa](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/sofa.png) | ![Standing desk](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/desk.png) |
 
 JPEG encoding uses the `jpeg-encoder` crate, which is based in part on the work of the Independent JPEG Group.
 
