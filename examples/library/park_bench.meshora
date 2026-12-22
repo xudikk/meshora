@@ -1,0 +1,14 @@
+// Park bench, 1.9 m: cast-iron ends with armrests and wooden slats. Front +Z.
+set name = "park_bench"
+set compact = low
+steelm  = metal(#8d9096, rough: 0.38)
+iron = metal(#1c1e21, rough: 0.55)
+slat = wood(#8a4f26, rough: 0.55)
+side = (sweep(rect(0.030, 0.055, round: 6mm), spline([[0, 0.009, 0.250], [0, 0.032, 0.240], [0, 0.20, 0.185], [0, 0.400, 0.215], [0, 0.418, 0.100], [0, 0.400, -0.100], [0, 0.440, -0.165], [0, 0.640, -0.215], [0, 0.860, -0.265], [0, 0.905, -0.290]], 5)) + sweep(rect(0.030, 0.050, round: 6mm), spline([[0, 0.010, -0.290], [0, 0.032, -0.270], [0, 0.210, -0.150], [0, 0.390, -0.110]], 5)) + sweep(rect(0.026, 0.040, round: 6mm), spline([[0, 0.400, 0.200], [0, 0.560, 0.215], [0, 0.640, 0.180], [0, 0.655, 0.050], [0, 0.640, -0.200]], 5)) + sweep(rect(0.020, 0.030, round: 5mm), spline([[0, 0.170, 0.180], [0, 0.200, 0.020], [0, 0.180, -0.150]], 5)) + tube(0.045, 0.010, 0.020, seg: 20).rotate(0, 0, 90).move(0, 0.300, 0.030))
+sides = side.move(0.82, 0, 0).mat(iron).mirror(x) + side.mat(iron)
+pads  = (for x in [-0.82, 0, 0.82]: (cylinder(0.036, 0.014, seg: 14).move(x, 0.007, 0.250) + cylinder(0.036, 0.014, seg: 14).move(x, 0.007, -0.290))).mat(iron)
+sl(y, z, a) = box(1.90, 0.034, 0.066, round: 7mm).rotate(a, 0, 0).move(0, y, z)
+seat = (for i in 5: sl(0.4430 - i * 0.0035 + (i / 4) * (i / 4) * 0.004, 0.200 - i * 0.080, -2)).grain(x).mat(slat)
+back = (for i in 4: sl(0.545 + i * 0.100, -0.158 - i * 0.0245, 77)).grain(x).mat(slat)
+bolts = (for x in [-0.82, 0, 0.82]: ((for i in 5: cylinder(0.0085, 0.006, seg: 10).move(x, 0.4620 - i * 0.0035 + (i / 4) * (i / 4) * 0.004, 0.200 - i * 0.080)) + (for i in 4: cylinder(0.0085, 0.006, seg: 10).rotate(77, 0, 0).move(x, 0.550 + i * 0.100, -0.1385 - i * 0.0245)))).mat(steelm)
+export sides, pads, seat, back, bolts

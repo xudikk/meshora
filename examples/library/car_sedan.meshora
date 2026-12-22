@@ -1,0 +1,70 @@
+// Four-door saloon, 4.5 m.
+// Body: B = stations [x, half width, bottom, top] from rear to front; cabin: H = levels [y, x rear, x front, half width].
+// Change these two tables and you get another car. WX = axles, WR = wheel radius, TR = half track. Repaint with paintb.
+set name = "car_sedan"
+set compact = low
+matteb  = plastic(#1b1c20, rough: 0.68)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+whitep  = plastic(#e6e7ea, rough: 0.42)
+rub     = rubber(#17171a)
+steelb  = metal(#26272b, rough: 0.45)
+steelm  = metal(#8d9096, rough: 0.38)
+alu     = metal(#c6c9ce, rough: 0.27)
+chromy  = chrome()
+mix(a, b, t) = a + (b - a) * t
+B = [[-2.27, 0.60, 0.46, 0.80], [-2.25, 0.72, 0.36, 0.94], [-2.17, 0.80, 0.27, 1.01], [-1.95, 0.855, 0.22, 1.035], [-1.55, 0.875, 0.19, 1.02], [-1.0, 0.88, 0.18, 0.985], [-0.4, 0.88, 0.18, 0.960], [0.3, 0.88, 0.18, 0.955], [0.75, 0.88, 0.18, 0.950], [1.05, 0.875, 0.18, 0.925], [1.45, 0.865, 0.19, 0.880], [1.8, 0.84, 0.21, 0.820], [2.03, 0.79, 0.23, 0.755], [2.17, 0.70, 0.26, 0.680], [2.23, 0.60, 0.32, 0.600]]
+H = [[0.86, -1.80, 1.25, 0.80], [0.98, -1.70, 1.06, 0.785], [1.12, -1.51, 0.80, 0.748], [1.28, -1.27, 0.48, 0.700], [1.39, -1.04, 0.22, 0.655], [1.440, -0.84, 0.03, 0.600], [1.460, -0.62, -0.18, 0.520]]
+WX = [-1.32, 1.30]
+WR = 0.310
+TR = 0.755
+paintb = metal(#7d1a22, rough: 0.28)
+sgn(v) = v / max(abs(v), 0.00001)
+ringc(s, k) = for a in range(0, 360, 10): [s[0], (s[2] + s[3]) / 2 + (s[3] - s[2]) / 2 * k * sgn(sin(a)) * sqrt(abs(sin(a))), s[1] * k * sgn(cos(a)) * mix(sqrt(abs(cos(a))), 1, 0.12 * max(sin(a), 0)) * (1 - 0.055 * max(sin(a), 0))]
+hullk(k) = loft(for s in B: ringc(s, k))
+arches = (for x in WX: cylinder(WR + 0.050, 2.6, seg: 40).rotate(90, 0, 0).move(x, WR + 0.005, 0))
+midb = for x in WX: box(WR * 2.3, WR * 2.3, TR * 2 - 0.34).move(x, WR, 0)
+hull = hullk(1) - (arches - midb)
+liner = (for x in WX: cylinder(WR + 0.048, 0.03, seg: 32).rotate(90, 0, 0).move(x, WR + 0.005, TR - 0.17) & box(1, 1, 3).move(x, 0.72, 0)).mat(matteb).mirror(z)
+skin = hullk(1.0045) - (arches)
+cring1(l, k) = for p in rect(l[2] - l[1], l[3] * 2 * k, round: 0.16): [p[0] * (1 + (k - 1) * 0.5) + (l[1] + l[2]) / 2, l[0] + (k - 1) * 0.7, p[1]]
+cabk(k) = loft(for l in H: cring1(l, k))
+glassc = cabk(1).mat(plastic(#10161b, rough: 0.04))
+wheelk(tw) = (lathe([[WR * 0.60, tw * -0.42], [WR * 0.84, tw * -0.50], [WR * 0.95, tw * -0.45], [WR * 0.992, tw * -0.32], [WR, 0], [WR * 0.992, tw * 0.32], [WR * 0.95, tw * 0.45], [WR * 0.84, tw * 0.50], [WR * 0.66, tw * 0.44]], seg: 40).mat(rub)
+  + (for k in [-0.20, 0, 0.20]: tube(WR * 0.990, tw * 0.05, 0.004, seg: 40).move(0, k * tw, 0)).mat(rub)
+  + lathe([[WR * 0.55, tw * 0.10], [WR * 0.62, tw * 0.36], [WR * 0.68, tw * 0.47], [WR * 0.66, tw * 0.49], [WR * 0.60, tw * 0.42], [WR * 0.52, tw * 0.10]], seg: 40).mat(alu)
+  + (for a in range(0, 360, 36): loft([(for p in rect(0.020, 0.020, round: 4mm): [WR * 0.10, tw * 0.36 + p[1], p[0]]), (for p in rect(0.026, 0.022, round: 4mm): [WR * 0.35, tw * 0.40 + p[1], p[0]]), (for p in rect(0.040, 0.022, round: 4mm): [WR * 0.63, tw * 0.38 + p[1], p[0]])]).rotate(0, a + 9 * ((a / 36) % 2), 0)).mat(alu)
+  + lathe([[0, tw * 0.10], [WR * 0.17, tw * 0.10], [WR * 0.17, tw * 0.44], [WR * 0.13, tw * 0.48], [0, tw * 0.49]], seg: 24).mat(alu)
+  + (for a in range(0, 360, 72): cylinder(0.008, 0.012, seg: 8).move(WR * 0.115, tw * 0.485, 0).rotate(0, a, 0)).mat(steelb)
+  + lathe([[0, tw * 0.02], [WR * 0.47, tw * 0.02], [WR * 0.47, tw * 0.10], [0, tw * 0.10]], seg: 28).mat(steelm)
+  + cylinder(WR * 0.58, tw * 0.5, seg: 28).move(0, tw * -0.18, 0).mat(matteb)).rotate(90, 0, 0)
+wheels = (for x in WX: wheelk(0.205).move(x, WR, TR - 0.0)) + (for x in WX: wheelk(0.205).rotate(0, 180, 0).move(x, WR, -TR))
+mirr(x, y, w) = (blend(box(0.13, 0.115, 0.20, round: 4cm).move(x, y, w + 0.12), box(0.07, 0.04, 0.12, round: 1cm).move(x + 0.02, y - 0.05, w + 0.02), r: 2cm)).mat(paintb).mirror(z) + (box(0.006, 0.085, 0.155, round: 2mm).move(x - 0.064, y, w + 0.125)).mat(chromy).mirror(z)
+hand(x, y, w) = (box(0.17, 0.028, 0.030, round: 8mm).move(x, y, w)).mat(paintb).mirror(z)
+gap1(x, y0, y1, a) = box(0.007, y1 - y0, 3).rotate(0, 0, a).move(x, (y0 + y1) / 2, 0)
+plateg(x, y, a) = (box(0.012, 0.115, 0.52, round: 3mm).mat(matteb) + box(0.006, 0.100, 0.505, round: 2mm).move(0.006, 0, 0).mat(whitep) + text("MSH 010", size: 0.068, depth: 1mm).rotate(0, 90, 0).move(0.0095, 0, 0).mat(glossb)).rotate(0, a, 0).move(x, y, 0)
+wiper(x0, y0, x1, y1) = (rod([x0, y0, 0.40], [x1, y1, 0.02], 0.007) + rod([x0, y0, -0.12], [x1, y1, -0.48], 0.007)).mat(matteb)
+under(l, w) = box(l, 0.10, w).move(0, 0.24, 0).mat(matteb)
+lampw = plastic(#e9eef2, rough: 0.06)
+lampr = plastic(#a80f12, rough: 0.12)
+paint1 = hull.mat(paintb) 
+big   = cabk(1.008)
+roofp = (big & (box(3, 0.09, 3).move(-0.4, 1.435, 0))).mat(paintb)
+pil   = (big & (box(0.075, 0.7, 3).rotate(0, 0, 2).move(-0.36, 1.2, 0))).mat(glossb) + (big & (box(0.075, 0.95, 3).rotate(0, 0, 58).move(0.69, 1.17, 0) - box(5, 3, 1.14))).mat(paintb) + (big & (box(0.17, 1.1, 3).rotate(0, 0, -58).move(-1.36, 1.20, 0) - box(5, 3, 1.10))).mat(paintb)
+sill  = (big & box(3.4, 0.022, 3).move(-0.2, 0.985, 0) - box(5, 3, 1.2)).mat(chromy)
+gaps  = (skin & (gap1(0.86, 0.30, 0.98, 4) + gap1(-0.34, 0.26, 0.98, 0) + gap1(-1.10, 0.52, 1.02, -14))).mat(glossb)
+hood  = (skin & (box(0.008, 1, 1.36).move(2.00, 0.8, 0) + box(1.05, 1, 0.008).move(1.50, 0.8, 0.70) + box(1.05, 1, 0.008).move(1.50, 0.8, -0.70)) & box(3, 0.42, 3).move(1.5, 0.93, 0)).mat(glossb)
+trunk = (skin & (box(0.008, 0.6, 1.24).move(-1.78, 1.1, 0) + box(0.5, 0.4, 0.008).move(-2.02, 0.93, 0.62) + box(0.5, 0.4, 0.008).move(-2.02, 0.93, -0.62))).mat(glossb)
+trim  = (skin & (box(1.50, 0.055, 3).move(-0.02, 0.44, 0))).mat(matteb)
+bumpl = (skin & box(0.7, 0.16, 3).move(2.05, 0.31, 0)).mat(matteb) + (skin & box(0.6, 0.14, 3).move(-2.10, 0.34, 0)).mat(matteb)
+grill = (skin & (box(0.5, 0.115, 0.86).move(2.15, 0.605, 0))).mat(glossb) + (skin & (box(0.5, 0.016, 0.90).move(2.15, 0.605, 0) + box(0.5, 0.012, 0.90).move(2.15, 0.665, 0))).mat(chromy) + cylinder(0.050, 0.012, round: 4mm, seg: 28).rotate(0, 0, 90).move(2.238, 0.606, 0).mat(chromy)
+hl    = (skin & (box(0.50, 0.130, 0.42).move(2.05, 0.665, 0.66))).mat(lampw).mirror(z) + (skin & (box(0.40, 0.020, 0.40).move(2.08, 0.592, 0.66))).mat(glossb).mirror(z)
+fog   = (skin & (box(0.4, 0.07, 0.14).move(2.10, 0.375, 0.56))).mat(lampw).mirror(z)
+tl    = (skin & (box(0.42, 0.170, 0.36).move(-2.12, 0.865, 0.70)) - box(2, 0.040, 3).move(-2.13, 0.845, 0)).mat(lampr).mirror(z) + (skin & (box(0.40, 0.040, 0.34).move(-2.13, 0.845, 0.70))).mat(lampw).mirror(z)
+plts  = plateg(2.236, 0.42, 0) + plateg(-2.262, 0.70, 180)
+exh   = cylinder(0.028, 0.14, seg: 16).rotate(0, 0, 90).move(-2.18, 0.27, 0.45).mat(chromy)
+mir   = mirr(0.70, 1.03, 0.80)
+hnd   = hand(-0.15, 0.82, 0.846) + hand(-1.02, 0.84, 0.842)
+wip   = wiper(1.13, 0.950, 0.82, 1.115)
+und   = under(3.6, 1.3)
+ant   = rod([-0.70, 1.45, 0], [-0.92, 1.62, 0], 0.004).mat(matteb)
+export paint1, liner, glassc, roofp, pil, sill, gaps, hood, trunk, trim, bumpl, grill, hl, fog, tl, plts, exh, mir, hnd, wip, und, wheels, ant

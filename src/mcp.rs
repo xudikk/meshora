@@ -1,6 +1,6 @@
 //! MCP server over stdio (JSON-RPC 2.0, one message per line).
 //! Tools: `meshora` (build + preview in one call), `meshora_check` (problems + 4 views)
-//! and `meshora_docs` (full reference).
+//! `meshora_docs` (full reference) and `meshora_library` (ready scripts).
 use crate::{build, docs, render, BuildOpts};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -17,7 +17,7 @@ fn tools() -> Value {
                 "view": {"type": "string", "enum": ["iso", "front", "side", "back", "top", "grid"], "description": "camera, default iso"},
                 "image": {"type": "boolean", "description": "return the PNG preview, default true"},
                 "profile": {"type": "string", "enum": ["full", "web", "phone", "phone-web"], "description": "web: smaller file for three.js (needs MeshoptDecoder); phone: also saves name.mid.glb and name.far.glb, few draw calls (phone-web: the same for three.js); full: Godot, Blender, any viewer (default)"},
-                "ktx2": {"type": "boolean", "description": "KTX2 textures: about 8x less graphics memory on phones (three.js needs KTX2Loader)"},
+                "ktx2": {"type": "boolean", "description": "KTX2 textures: 3 to 8 times less graphics memory (three.js needs KTX2Loader)"},
                 "merge": {"type": "boolean", "description": "join all parts into one mesh: one draw call per material (best for many copies)"},
                 "lods": {"type": "integer", "minimum": 0, "maximum": 3, "description": "also save this many lower-detail copies next to the .glb (name.lod1.glb ...)"},
                 "svg": {"type": "boolean", "description": "also save a technical drawing (front, top, side, iso views with sizes) as name.svg"},
@@ -38,6 +38,11 @@ fn tools() -> Value {
             "name": "meshora_docs",
             "description": "Full Meshora reference: every shape, method, material option and modeling tips.",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "meshora_library",
+            "description": "Ready scripts (furniture, cars, trees, buildings, street, shop, electronics): without a name lists them, with a name returns that script to build as it is or to change. Look here before modeling a common object from nothing.",
+            "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}
         }
     ])
 }
@@ -49,6 +54,13 @@ fn text(s: String, is_error: bool) -> Value {
 fn call(name: &str, args: &Value) -> Value {
     match name {
         "meshora_docs" => text(docs::reference(), false),
+        "meshora_library" => match args["name"].as_str().filter(|n| !n.is_empty()) {
+            None => text(crate::library::list(), false),
+            Some(n) => match crate::library::script(n) {
+                Ok(s) => text(s.to_string(), false),
+                Err(e) => text(e, true),
+            },
+        },
         "meshora_check" => {
             let script = args["script"].as_str().unwrap_or("").to_string();
             let want_png = args["image"].as_bool().unwrap_or(true);

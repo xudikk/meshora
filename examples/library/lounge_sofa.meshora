@@ -1,0 +1,36 @@
+// Three-seat sofa, 2.20 x 0.95 x 0.84 m, seat top at 0.43 m: boxed cushions with piping, padded arms, steel sled feet. Front +Z.
+set name = "lounge_sofa"
+set compact = low
+satin   = plastic(#101114, rough: 0.36)
+cloth = fabric(#4a5160, rough: 0.92, size: 0.30)
+clothd = fabric(#3b414d, rough: 0.93, size: 0.30)
+cord  = fabric(#2c313b, rough: 0.9, size: 0.2)
+ochre  = fabric(#c0762c, rough: 0.9, size: 0.25)
+teal = fabric(#1f8fa3, rough: 0.9, size: 0.25)
+// superellipse outline of a cushion, n points: half sizes a, b
+se(v) = v / max(sqrt(sqrt(abs(v))) * sqrt(abs(v)), 0.0001)
+se2(v) = v * 0.25 + 0.75 * se(v)
+pt(a, b, t) = [a * se2(cos(t)), b * se2(sin(t))]
+fold(x, z, k) = 0.0035 * sin(x * 900 + k * 70 + z * 420) * sin(z * 700 - x * 260 + k * 31) + 0.0025 * sin(z * 1500 + x * 1100 + k * 13)
+// profile of a cushion from its underside to the crown: [size factor, height factor]
+prof = [[0.0, -1.0], [0.55, -1.0], [0.90, -0.98], [0.972, -0.90], [0.996, -0.76], [1.0, -0.4], [1.004, 0.0], [1.0, 0.4], [0.996, 0.70], [0.985, 0.82], [0.955, 0.93], [0.88, 1.03], [0.74, 1.13], [0.55, 1.20], [0.34, 1.24], [0.14, 1.26], [0.0, 1.262]]
+ringp(p, w, h, d, k, t) = ringq(pt(w * p[0], d * p[0], t), p, h, k, w, d)
+ringq(q, p, h, k, w, d) = [q[0], h * p[1] + fold(q[0], q[1], k) * (0.6 + 0.6 * p[0]), q[1]]
+cush(w, h, d, k) = loft(for p in prof: (for t in range(0, 360, 9): ringp([max(p[0], 0.004), p[1]], w / 2, h / 2, d / 2, k, t)))
+pip(w, h, d) = sweep(circle(0.0045, seg: 7), (for t in range(0, 360, 6): [pt(w / 2, d / 2, t)[0] * 0.992, h / 2 * 0.80, pt(w / 2, d / 2, t)[1] * 0.992]), closed: 1)
+pip2(w, h, d) = sweep(circle(0.0045, seg: 7), (for t in range(0, 360, 6): [pt(w / 2, d / 2, t)[0] * 0.992, h / 2 * -0.80, pt(w / 2, d / 2, t)[1] * 0.992]), closed: 1)
+seat(x, k) = (cush(0.606, 0.15, 0.72, k).mat(cloth) + (pip(0.606, 0.15, 0.72) + pip2(0.606, 0.15, 0.72)).mat(cord)).rotate(-1.5, 0, 0).move(x, 0.345, 0.10)
+seats = seat(-0.612, 1) + seat(0, 2) + seat(0.612, 3)
+bk(x, k) = (cush(0.60, 0.15, 0.44, k).mat(cloth) + (pip(0.60, 0.15, 0.44) + pip2(0.60, 0.15, 0.44)).mat(cord)).rotate(76, 0, 0).move(x, 0.635, -0.225)
+backs = bk(-0.61, 5) + bk(0, 6) + bk(0.61, 7)
+base  = box(1.86, 0.15, 0.86, round: 2.5cm).move(0, 0.20, -0.02).mat(clothd)
+rear  = box(1.90, 0.60, 0.13, round: 4.5cm).rotate(-5, 0, 0).move(0, 0.50, -0.385).mat(clothd)
+armb  = extrude(rect(0.165, 0.50, round: 5.5cm), 0.90, round: 3.5cm).move(1.013, 0.37, -0.012).mat(cloth)
+acord = sweep(circle(0.0045, seg: 7), (for p in rect(0.150, 0.485, round: 5cm): [1.013 + p[0], 0.37 + p[1], 0.4335]), closed: 1).mat(cord)
+arms  = (armb + acord).mirror(x)
+stit  = stitches((for t in range(-0.9, 0.91, 0.1): [t, 0.235, 0.4125]), thick: 1.6mm).mat(plastic(#8b93a3, rough: 0.8))
+pil(k) = cush(0.42, 0.11, 0.42, k)
+p1 = (pil(11).mat(ochre) + pip(0.42, 0.0, 0.42).mat(ochre)).rotate(68, 0, 0).rotate(0, 22, 8).move(-0.72, 0.60, -0.02)
+p2 = (pil(12).mat(teal) + pip(0.42, 0.0, 0.42).mat(teal)).rotate(66, 0, 0).rotate(0, -24, -10).move(0.74, 0.60, -0.01)
+sled  = sweep(rect(0.030, 0.010, round: 2mm), spline([[0.86, 0.13, 0.34], [0.86, 0.030, 0.345], [0.86, 0.016, 0.33], [0.86, 0.015, 0], [0.86, 0.016, -0.36], [0.86, 0.030, -0.375], [0.86, 0.13, -0.37]], 5)).mat(satin).mirror(x)
+export seats, backs, base, rear, arms, stit, p1, p2, sled

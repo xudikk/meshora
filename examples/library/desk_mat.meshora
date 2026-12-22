@@ -1,0 +1,8 @@
+// Desk mat, 90 x 40 cm: woven top, stitched edge, rubber foot.
+set name = "desk_mat"
+set compact = low
+rub     = rubber(#17171a)
+pad  = extrude(rect(0.900, 0.400, round: 1.6cm), 0.0026).rotate(-90, 0, 0).move(0, 0.0014, 0).mat(fabric(#1a1b20, size: 0.05))
+base = extrude(rect(0.898, 0.398, round: 1.5cm), 0.0016).rotate(-90, 0, 0).mat(rub)
+edge = sweep(rect(0.0042, 0.0046, round: 1.4mm), (for p in rect(0.8985, 0.3985, round: 1.6cm): [p[0], 0.0024, p[1]]), closed: 1).mat(fabric(#2a2b31, size: 0.03))
+export base, pad, edge

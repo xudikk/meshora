@@ -1,0 +1,15 @@
+// Street litter bin, 0.98 m: wooden slats on a steel drum, domed lid on four posts.
+set name = "street_bin"
+set compact = low
+matteb  = plastic(#1b1c20, rough: 0.68)
+steelm  = metal(#8d9096, rough: 0.38)
+gr = plastic(#16402b, rough: 0.42)
+slatw = wood(#7d4a26, rough: 0.6)
+base = lathe([[0, 0], [0.20, 0], [0.20, 0.02], [0.17, 0.05], [0, 0.05]], seg: 32).mat(gr)
+drum = lathe([[0, 0.05], [0.205, 0.05], [0.215, 0.07], [0.215, 0.70], [0.205, 0.70], [0.200, 0.10], [0, 0.10]], seg: 36).mat(matteb)
+sl = (for i in 20: box(0.052, 0.60, 0.018, round: 4mm).move(0, 0.385, 0.232).rotate(0, i * 18, 0)).grain(y).mat(slatw)
+hoops = (for y in [0.12, 0.65]: tube(0.250, 0.030, 0.006, seg: 40).move(0, y, 0)).mat(gr)
+riv = (for y in [0.12, 0.65]: (for i in 20: cylinder(0.005, 0.005, seg: 8).rotate(90, 0, 0).move(0, y, 0.252).rotate(0, i * 18, 0))).mat(steelm)
+posts = (for a in [45, 135, 225, 315]: box(0.028, 0.27, 0.010, round: 3mm).move(0, 0.78, 0.222).rotate(0, a, 0)).mat(gr)
+lid = lathe([[0.262, 0.872], [0.268, 0.880], [0.262, 0.892], [0.200, 0.935], [0.100, 0.966], [0.030, 0.974], [0.028, 0.985], [0, 0.990]], seg: 40).mat(gr) + lathe([[0, 0.900], [0.20, 0.880], [0.262, 0.872]], seg: 40).mat(matteb)
+export base, drum, sl, hoops, riv, posts, lid

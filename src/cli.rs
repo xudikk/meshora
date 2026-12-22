@@ -21,7 +21,7 @@ usage:
                 [--phone]   near, mid and far copies for phones in one go: out.glb, out.mid.glb,
                 out.far.glb (parts joined, smaller textures, far copy = 1 draw call without
                 pictures); add --web for three.js
-                [--ktx2]    textures stay compressed in graphics memory (about 8x less);
+                [--ktx2]    textures stay compressed in graphics memory (3 to 8 times less);
                 three.js needs KTX2Loader
                 [--svg drawing.svg] [--step part.step]   technical drawing / CAD file (mm)
                 [--stl part.stl] [--3mf part.3mf]       3D printing files (mm, Z up)
@@ -33,6 +33,8 @@ usage:
   (use - to read the script from stdin; --json prints one machine-readable line)
   meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid]
   meshora docs [--short]                   language reference (--short: one-screen cheat sheet)
+  meshora library [name] [-o file.meshora] ready models (furniture, cars, street, shop, electronics):
+                list them, or print / save the script of one to build or change
   meshora materials                        material presets
   meshora textures                         where the photo texture library is and which sets it has
   meshora mcp                              run as an MCP server on stdio",
@@ -113,6 +115,25 @@ pub fn run(args: Vec<String>) {
     }
     match cmd {
         "docs" | "reference" => say!("{}", if short { docs::cheatsheet().to_string() } else { docs::reference() }),
+        "library" => match input {
+            None => say!("{}", crate::library::list()),
+            Some(n) => match crate::library::script(&n) {
+                Ok(s) => match out {
+                    Some(p) => {
+                        if let Err(e) = std::fs::write(&p, s) {
+                            eprintln!("error: cannot write {p}: {e}");
+                            std::process::exit(1);
+                        }
+                        sayln!("wrote {p}");
+                    }
+                    None => say!("{s}"),
+                },
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            },
+        },
         "materials" => {
             for (n, d) in material::PRESETS {
                 sayln!("{n:10} {d}");

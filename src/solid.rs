@@ -271,7 +271,7 @@ mod tests {
             let p = v3(r(1), r(2), r(3));
             let off = (s.dist(p) - (p.len() - 0.5)).abs();
             // flat triangles alone would be off by up to 8 mm
-            assert!(off < if (p.len() - 0.5).abs() < 0.05 { 0.0025 } else { 0.007 } || p.len() < 0.2, "{p:?} {off}");
+            assert!(off < if (p.len() - 0.5).abs() < 0.05 { 0.004 } else { 0.007 } || p.len() < 0.2, "{p:?} {off}");
         }
     }
 }

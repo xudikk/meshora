@@ -7,14 +7,18 @@ export interface BuildResult {
   glb: Buffer;
   /** PNG preview when `preview` was asked for */
   png: Buffer | null;
+  /** lighter copies: "mid" and "far" with a phone profile, "lod1"... with `lods` */
+  lods: { name: string; glb: Buffer }[];
   /** SVG drawing (front, top, right and iso views, sizes in mm) when `svg` was asked for */
   svg?: string;
   /** STEP (AP214) CAD file, one solid per part, when `step` was asked for */
   step?: string;
 }
-export function build(script: string, opts?: { preview?: boolean; view?: "iso" | "front" | "side" | "back" | "top" | "grid"; textures?: boolean; svg?: boolean; step?: boolean }): BuildResult;
+export function build(script: string, opts?: { preview?: boolean; view?: "iso" | "front" | "side" | "back" | "top" | "grid"; textures?: boolean; profile?: "full" | "web" | "phone" | "phone-web"; ktx2?: boolean; lods?: number; svg?: boolean; step?: boolean }): BuildResult;
 export function reference(): string;
 export function cheatsheet(): string;
+/** Ready models: without a name the list, with a name that script (null when there is none). */
+export function library(name?: string): string | null;
 /** Load a photo texture library folder (manifest.json plus <set>/color.jpg, normal.jpg, ...). Returns the set names. */
 export function loadTextures(dir: string): string[];
 /** Download the CC0 photo texture library (about 35 MB) into dir (default ~/.meshora/textures). */

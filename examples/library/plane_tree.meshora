@@ -1,0 +1,25 @@
+// Plane tree, 7 m: buttressed trunk, tapering limbs and a crown of leaf clusters.
+// parts = off keeps all leaves in one mesh, so a whole avenue stays cheap.
+set name = "plane_tree"
+set compact = low
+set parts = off
+bark  = wood(#a39a86, photo: 0, rough: 0.92, size: 1.1)
+leafa = plain(#557f2f, rough: 0.62)
+leafb = plain(#40671f, rough: 0.66)
+cr(p, r, s) = for a in range(0, 360, 24): [p[0] + r * cos(a) * (1 + 0.07 * sin(a * 3 + s * 40)), p[1], p[2] + r * sin(a) * (1 + 0.07 * cos(a * 2 + s * 30))]
+trunk = loft([cr([0, -0.05, 0], 0.34, 0), cr([0, 0.10, 0], 0.27, 0), cr([0.01, 0.35, 0], 0.215, 0), cr([0.02, 1.0, 0.01], 0.185, 1), cr([0.05, 1.9, 0.02], 0.170, 2), cr([0.03, 2.7, 0.05], 0.160, 3), cr([0.00, 3.2, 0.03], 0.165, 4), cr([-0.02, 3.7, 0.00], 0.13, 5), cr([-0.05, 4.4, -0.05], 0.095, 6), cr([0.02, 5.2, -0.02], 0.060, 7), cr([0.05, 6.1, 0.05], 0.030, 8), cr([0.05, 6.7, 0.08], 0.010, 9)])
+limb(a, y, l, h, r) = loft([cr([0.02, y, 0], r, a), cr([l * 0.22, y + h * 0.30, 0.03], r * 0.80, a), cr([l * 0.50, y + h * 0.58, -0.05], r * 0.58, a), cr([l * 0.78, y + h * 0.82, 0.06], r * 0.36, a), cr([l, y + h, 0], r * 0.12, a)]).rotate(0, a, 0)
+limbs = limb(10, 2.9, 1.75, 2.0, 0.095) + limb(80, 3.05, 1.60, 2.3, 0.090) + limb(150, 2.85, 1.85, 1.9, 0.095) + limb(222, 3.1, 1.65, 2.2, 0.088) + limb(295, 2.95, 1.70, 2.1, 0.090) + limb(45, 4.0, 1.15, 1.9, 0.055) + limb(185, 4.1, 1.20, 1.8, 0.055) + limb(265, 4.2, 1.05, 1.9, 0.050) + limb(340, 4.2, 1.10, 1.8, 0.050)
+twig(a, l, y, da, tl, th) = loft([cr([0, 0, 0], 0.030, a), cr([tl * 0.5, th * 0.6, 0.03], 0.020, a), cr([tl, th, 0], 0.006, a)]).rotate(0, da, 0).move(l, y, 0).rotate(0, a, 0)
+twigs = for a in [10, 80, 150, 222, 295]: (twig(a, 0.88, 4.15, 50, 0.75, 0.55) + twig(a, 0.88, 4.15, -55, 0.70, 0.45) + twig(a, 1.30, 4.65, 40, 0.60, 0.40) + twig(a, 1.30, 4.65, -40, 0.60, 0.45))
+wooden = (trunk + limbs + twigs).mat(bark)
+// crown: a leaf is a thin kinked blade, a cluster is a ball of leaves, and the clusters sit round the branch tips
+h1(i, k) = abs(sin(i * 127.1 + k * 311.7) * 437.585) % 1
+blade(s) = loft([[[0, 0, 0], [0.004, 0, 0], [0, 0.002, 0]], [[-0.055 * s, 0.012, 0.07 * s], [0.055 * s, 0.012, 0.07 * s], [0, 0.004, 0.07 * s]], [[0, 0, 0.16 * s], [0.002, 0, 0.16 * s], [0, 0.002, 0.16 * s]]])
+leaf(i, r) = blade(1.75 + 0.75 * h1(i, 6)).rotate(h1(i, 1) * 70 - 10, h1(i, 2) * 360, 0).move(0, r * (0.45 + 0.55 * h1(i, 3)), 0).rotate(h1(i, 4) * 165, h1(i, 5) * 360, 0)
+clump(m) = (for i in 0..30: leaf(i, 0.52)).mat(m)
+tips(r, y, n, k) = for i in n: [r * (0.75 + 0.3 * h1(i, k)) * cos(i * 360 / n + k * 25), y + 0.5 * h1(i, k + 1), r * (0.75 + 0.3 * h1(i, k)) * sin(i * 360 / n + k * 25)]
+spots = tips(1.75, 4.1, 10, 1) + tips(1.7, 4.9, 10, 2) + tips(1.0, 5.1, 6, 3) + tips(1.25, 5.8, 8, 4) + tips(0.55, 6.5, 5, 5) + [[0, 7.0, 0]]
+put(c, i) = c.rotate(0, i * 137, 0).move(spots[i][0], spots[i][1], spots[i][2])
+crown = (for i in 0..len(spots) / 2: put(clump(leafa), 2 * i)) + (for i in 0..len(spots) / 2: put(clump(leafb), 2 * i + 1))
+export wooden, crown

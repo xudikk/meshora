@@ -17,6 +17,7 @@ pub mod docs;
 pub mod glb;
 pub mod ktx2;
 pub mod lang;
+pub mod library;
 pub mod material;
 pub mod math;
 pub mod mcp;
@@ -183,7 +184,9 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         }
     }
     let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
-    if scene.merge && scene.nodes.len() > 1 && !scene.phone {
+    if scene.merge && !scene.phone {
+        // one mesh for real: the exporter must not take the parts apart again
+        scene.split = false;
         let mut all = mesh::Mesh::new();
         for (_, m) in scene.nodes.drain(..) {
             all.tris.extend(m.tris);

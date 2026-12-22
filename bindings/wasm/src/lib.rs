@@ -45,6 +45,7 @@ pub struct Output {
     json: String,
     glb: Vec<u8>,
     png: Vec<u8>,
+    lods: Vec<Vec<u8>>,
 }
 
 #[wasm_bindgen]
@@ -73,6 +74,15 @@ impl Output {
     #[wasm_bindgen(getter)]
     pub fn png(&self) -> Vec<u8> {
         self.png.clone()
+    }
+    /// how many lighter copies came with it (mid and far with `phone`)
+    #[wasm_bindgen(getter)]
+    pub fn lod_count(&self) -> usize {
+        self.lods.len()
+    }
+    /// lighter copy number `i` as .glb bytes; its name is `json.lods[i].name`
+    pub fn lod(&self, i: usize) -> Vec<u8> {
+        self.lods.get(i).cloned().unwrap_or_default()
     }
 }
 
@@ -105,6 +115,13 @@ pub fn add_photo(name: &str, size: f64, color: &[u8], normal: &[u8], rough: Opti
 /// Build a Meshora script. `view` is iso, front, side, back, top or grid.
 #[wasm_bindgen]
 pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {
+    build_with(script, preview, view, None, None, None)
+}
+
+/// `build` with the options that make a model lighter: `profile` is full, web, phone or
+/// phone-web, `ktx2` keeps textures compressed in graphics memory, `lods` is 0 to 3.
+#[wasm_bindgen]
+pub fn build_with(script: &str, preview: bool, view: Option<String>, profile: Option<String>, ktx2: Option<bool>, lods: Option<usize>) -> Output {
     let v = view.unwrap_or_else(|| "iso".into());
     let r = meshora::build(
         script,
@@ -116,24 +133,32 @@ pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {
             width: 800,
             height: 600,
             ssaa: 1,
-            angles: None,
-            lods: None,
-            web: None,
-            merge: None,
-            svg: false,
-            step: false,
-            stl: false,
-            threemf: false,
-            check: true,
+            lods,
+            web: profile.as_deref().map(|p| p == "web" || p == "phone-web"),
+            phone: profile.as_deref().map(|p| p.starts_with("phone")),
+            ktx2,
+            ..meshora::BuildOpts::default()
         },
     );
-    Output { ok: r.ok, report: r.report, json: r.json.to_string(), glb: r.glb.unwrap_or_default(), png: r.png.unwrap_or_default() }
+    Output { ok: r.ok, report: r.report, json: r.json.to_string(), glb: r.glb.unwrap_or_default(), png: r.png.unwrap_or_default(), lods: r.lods }
 }
 
 /// Full language reference (Markdown).
 #[wasm_bindgen]
 pub fn reference() -> String {
     meshora::docs::reference()
+}
+
+/// The ready models, one line each.
+#[wasm_bindgen]
+pub fn library_list() -> String {
+    meshora::library::list()
+}
+
+/// The script of a ready model, or undefined when there is none with that name.
+#[wasm_bindgen]
+pub fn library_script(name: &str) -> Option<String> {
+    meshora::library::find(name).map(|m| m.script.to_string())
 }
 
 /// One-screen cheat sheet for prompts and tool descriptions.

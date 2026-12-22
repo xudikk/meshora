@@ -26,4 +26,5 @@ back = back.rotate(-10, 0, 0).move(0, 0.92, -0.24)
 export seat, back
 
 Each named shape (and each mirror/array/radial copy) is its own mesh in the .glb: name pieces you want to edit on their own.
+Ready models to use or change (cars, trees, buildings, street, furniture, electronics, shop): meshora library, then meshora library car_sedan.
 Check a build: meshora build chair.meshora -o chair.glb --preview chair.png (prints size, triangles, warnings and a self-check: floating, overlapping or hidden parts, each with the move that fixes it; --svg/--step/--stl/--3mf add a drawing, a CAD file and 3D-print files; --phone also writes light .mid.glb and .far.glb copies for games, add --web for three.js). meshora check chair.meshora also writes front/side/top/iso views. Errors name the line and the fix.

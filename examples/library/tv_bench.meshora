@@ -1,0 +1,26 @@
+// TV bench, 2.0 x 0.45 x 0.45 m: walnut body, two drawers with brass pulls, open shelf with a player, light line.
+set name = "tv_bench"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+satin   = plastic(#101114, rough: 0.36)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+brassy  = metal(#c9a24a, rough: 0.3)
+ledw    = neon(#f4f1ff, glow: 2)
+// square steel tube from a to b along X, Y or Z with softened edges
+tubex(l, s) = box(l, s, s, round: 2mm)
+tubey(l, s) = box(s, l, s, round: 2mm)
+wal = wood(#4a3324, rough: 0.5)
+wald = wood(#3c2a1e, rough: 0.55)
+T = 0.022
+carc = (box(2.0, T, 0.45, round: 2mm).move(0, 0.439, 0) + box(2.0, T, 0.44, round: 2mm).move(0, 0.071, 0)).mat(wal)
+ends = (box(T, 0.35, 0.44, round: 1.5mm).move(0.988, 0.255, 0)).mat(wal).grain(y).mirror(x)
+divs = box(T, 0.346, 0.42).move(0.33, 0.255, 0).mat(wald).grain(y).mirror(x)
+back = box(1.98, 0.35, 0.008).move(0, 0.255, -0.21).mat(wald)
+drw  = box(0.632, 0.338, 0.020, round: 2mm).move(0.660, 0.255, 0.213).mat(wal).mirror(x)
+pull = box(0.18, 0.010, 0.014, round: 3mm).move(0.660, 0.385, 0.230).mat(brassy).mirror(x)
+mids = box(0.636, 0.018, 0.40).move(0, 0.26, 0).mat(wald)
+gear = (box(0.36, 0.055, 0.26, round: 6mm).move(0, 0.297, 0.02).mat(satin) + cylinder(0.003, 0.002).rotate(90, 0, 0).move(0.15, 0.295, 0.151).mat(neon(#2bff88, glow: 3)) + (for i in 6: box(0.03, 0.004, 0.001).move(-0.12 + i * 0.036, 0.306, 0.1505)).mat(glossb))
+bar  = (box(0.60, 0.075, 0.085, round: 14mm).move(0, 0.120, 0.12).mat(fabric(#17171b, size: 0.15)) + box(0.03, 0.006, 0.001).move(0.24, 0.12, 0.163).mat(ledw))
+led  = box(1.94, 0.005, 0.010).move(0, 0.4255, 0.205).mat(neon(#19f0ff, glow: 2.4))
+base = (tubex(1.80, 0.025).move(0, 0.047, 0.16) + tubex(1.80, 0.025).move(0, 0.047, -0.16) + tubey(0.045, 0.025).move(0.88, 0.024, 0.16).mirror(x).mirror(z)).mat(powder)
+export carc, ends, divs, back, drw, pull, mids, gear, bar, led, base

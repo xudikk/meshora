@@ -1,5 +1,5 @@
 'use strict';
-// Meshora for Node.js: build(script, {preview, view}) -> {ok, report, info, glb, png}
+// Meshora for Node.js: build(script, {preview, view, profile, ktx2, lods}) -> {ok, report, info, glb, lods, png}
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -137,14 +137,16 @@ async function downloadTextures(dir = path.join(os.homedir(), '.meshora', 'textu
 
 function build(script, opts = {}) {
   if (opts.textures !== false) autoload();
-  const o = wasm.build(String(script), !!opts.preview, opts.view || null);
+  const o = wasm.build_with(String(script), !!opts.preview, opts.view || null, opts.profile || null, opts.ktx2 == null ? null : !!opts.ktx2, opts.lods == null ? null : Number(opts.lods));
   const out = {
     ok: o.ok,
     report: o.report,
     info: JSON.parse(o.json),
     glb: Buffer.from(o.glb),
     png: o.png.length ? Buffer.from(o.png) : null,
+    lods: [],
   };
+  for (let i = 0; i < o.lod_count; i++) out.lods.push({ name: out.info.lods[i].name, glb: Buffer.from(o.lod(i)) });
   o.free();
   if (out.ok && opts.svg) out.svg = wasm.cad(String(script), 'svg');
   if (out.ok && opts.step) out.step = wasm.cad(String(script), 'step');
@@ -153,4 +155,9 @@ function build(script, opts = {}) {
   return out;
 }
 
-module.exports = { build, reference: wasm.reference, cheatsheet: wasm.cheatsheet, loadTextures, downloadTextures, textureDirs, SETS };
+/** Ready models: library() lists them, library('car_sedan') returns that script (or null). */
+function library(name) {
+  return name ? wasm.library_script(String(name)) || null : wasm.library_list();
+}
+
+module.exports = { build, reference: wasm.reference, cheatsheet: wasm.cheatsheet, library, loadTextures, downloadTextures, textureDirs, SETS };

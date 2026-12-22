@@ -1,0 +1,57 @@
+// Five-storey block, 18 x 16 x 12 m: stone ground floor with shop windows, moulded surrounds, balconies with iron rails.
+// Origin at the front base centre, front +Z.
+set name = "apartment_block"
+set compact = low
+greyp   = plastic(#5b5e64, rough: 0.5)
+alu     = metal(#c6c9ce, rough: 0.27)
+glassw = plastic(#22303a, rough: 0.05)
+fram   = plastic(#e9e9e6, rough: 0.4)
+framd  = metal(#2b2d31, rough: 0.45)
+blind  = plastic(#cfc8b8, rough: 0.35)
+acm    = plastic(#d9d9d4, rough: 0.5)
+roofm  = plastic(#6b665f, photo: "concrete", rough: 0.9)
+grang  = plastic(#77726b, photo: "concrete", rough: 0.55, size: 1.6)
+bx(w, h, d, x, y, z) = box(w, h, d).move(x, y + h / 2, z)
+// a window w x h, sill at y 0: glass, frame, one mullion, one transom, outside sill. fm = frame, gm = glass
+winp(w, h, gm, fm, sm) = bx(w, h, 0.03, 0, 0, -0.20).mat(gm) + (bx(w, 0.06, 0.07, 0, 0, -0.165) + bx(w, 0.06, 0.07, 0, h - 0.06, -0.165) + bx(0.06, h - 0.12, 0.07, w / 2 - 0.03, 0.06, -0.165) + bx(0.06, h - 0.12, 0.07, -w / 2 + 0.03, 0.06, -0.165) + bx(0.055, h - 0.12, 0.06, w * 0.16, 0.06, -0.165) + bx(w * 0.66 - 0.06, 0.05, 0.055, w * -0.17 + 0.0, h * 0.70, -0.165)).mat(fm) + bx(w + 0.10, 0.045, 0.20, 0, -0.045, -0.06).mat(sm)
+// wall of nf floors (height fh) by nb bays over width w; windows ww x wh start ys above each floor line
+wall(w, y0, nf, fh, nb, ww, wh, ys, m) = ((for i in range(1, nb): bx(w / nb - ww, nf * fh, 0.30, -w / 2 + i * w / nb, y0, -0.15)) + (for s in [-1, 1]: bx((w / nb - ww) / 2, nf * fh, 0.30, s * (w / 2 - (w / nb - ww) / 4), y0, -0.15)) + (for f in nf: bx(w, fh - wh, 0.28, 0, y0 + f * fh + ys + wh - fh, -0.16)) + bx(w, fh - wh - ys, 0.28, 0, y0 + nf * fh - (fh - wh - ys), -0.16)).mat(m)
+wins(w, y0, nf, fh, nb, ww, wh, ys, sm) = for f in nf: (for b in nb: winp(ww, wh, glassw, fram, sm).move(-w / 2 + (b + 0.5) * w / nb, y0 + f * fh + ys, 0))
+blinds(w, y0, fh, nb, ww, wh, ys, l) = (for p in l: bx(ww - 0.12, wh * p[2], 0.006, -w / 2 + (p[1] + 0.5) * w / nb, y0 + p[0] * fh + ys + wh * (1 - p[2]) - 0.06, -0.181)).mat(blind)
+// air conditioner on brackets with its pipe
+acu = (box(0.80, 0.55, 0.30, round: 2cm).move(0, 0.275, 0.20) + bx(0.04, 0.05, 0.36, 0.3, -0.05, 0.18) + bx(0.04, 0.05, 0.36, -0.3, -0.05, 0.18)).mat(acm) + (tube(0.225, 0.012, 0.018, seg: 20).rotate(90, 0, 0).move(-0.10, 0.275, 0.352) + (for r in [0.07, 0.13, 0.18]: tube(r, 0.006, 0.006, seg: 16).rotate(90, 0, 0).move(-0.10, 0.275, 0.354)) + (for a in [0, 45, 90, 135]: box(0.44, 0.008, 0.006).rotate(0, 0, a).move(-0.10, 0.275, 0.352)) + rod([0.42, 0.12, 0.12], [0.52, 0.10, 0.02], 0.02)).mat(greyp)
+acs(w, y0, fh, nb, l) = for p in l: acu.move(-w / 2 + p[1] * w / nb, y0 + p[0] * fh + 0.35, 0)
+dpipe(x, z, h, m) = (cylinder(0.055, h, seg: 10).move(x, h / 2, z) + (for i in range(1, h / 3 - 0.1): cylinder(0.068, 0.06, seg: 10).move(x, i * 3, z))).mat(m)
+corn(w, y, d, m) = (extrude([[-0.02, 0], [0.10, 0], [0.12, 0.08], [0.22, 0.12], [0.26, 0.22], [0.40, 0.26], [0.40, 0.36], [-0.02, 0.36]], w).rotate(0, 90, 0).rotate(0, 0, 0)).move(0, y, 0).mat(m)
+roof1(w, d, y) = bx(w - 0.4, 0.12, d - 0.4, 0, y - 0.10, -d / 2).mat(roofm)
+rail2(x0, x1, y, z, h, n, m) = (box(x1 - x0, 0.045, 0.045).move((x0 + x1) / 2, y + h, z) + box(x1 - x0, 0.03, 0.03).move((x0 + x1) / 2, y + 0.10, z) + (for i in n: box(0.018, h - 0.10, 0.018).move(x0 + i * (x1 - x0) / (n - 1), y + h / 2 + 0.05, z))).mat(m)
+rants = (rod([0, 0, 0], [0, 2.6, 0], 0.025) + (for i in 6: rod([-0.5 + i * 0.05, 1.7 + i * 0.13, 0], [0.5 - i * 0.05, 1.7 + i * 0.13, 0], 0.009))).mat(greyp)
+// shop front between piers: bays of big panes with thin dark mullions and a door in one of them
+shopf(w, h, n) = bx(w, h, 0.03, 0, 0, -0.32).mat(glassw) + ((for i in 0..(n + 1): bx(0.07, h, 0.10, -w / 2 + i * w / n, 0, -0.28)) + bx(w, 0.08, 0.10, 0, 0, -0.28) + bx(w, 0.08, 0.10, 0, h - 0.08, -0.28) + bx(w, 0.06, 0.09, 0, h * 0.74, -0.28)).mat(framd)
+doorf(h) = (bx(0.09, h, 0.16, -0.95, 0, -0.24) + bx(0.09, h, 0.16, 0.95, 0, -0.24) + bx(0.07, h, 0.12, 0, 0, -0.24) + bx(1.9, 0.10, 0.16, 0, h - 0.1, -0.24) + bx(1.9, 0.20, 0.10, 0, 0, -0.24)).mat(framd) + (rod([-0.12, 0.8, -0.13], [-0.12, 1.5, -0.13], 0.018) + rod([0.12, 0.8, -0.13], [0.12, 1.5, -0.13], 0.018)).mat(alu)
+beige = plastic(#cdb994, photo: "concrete", rough: 0.88, size: 3)
+trimc = plastic(#e2d9c4, photo: "concrete", rough: 0.85, size: 3)
+stonem = plastic(#a89a82, photo: "concrete", rough: 0.85, size: 2)
+W = 18
+D = 12
+G = 3.6
+core = bx(W - 0.02, 15.0, D - 0.32, 0, 0, -D / 2 - 0.16).mat(beige)
+wa   = wall(W, G, 4, 2.85, 6, 1.35, 1.65, 0.75, beige)
+ww1  = wins(W, G, 4, 2.85, 6, 1.35, 1.65, 0.75, trimc)
+bl   = blinds(W, G, 2.85, 6, 1.35, 1.65, 0.75, [[0, 1, 0.5], [0, 4, 0.9], [1, 2, 0.4], [1, 5, 0.6], [2, 0, 0.9], [2, 3, 0.4], [3, 4, 0.5], [3, 1, 0.9]])
+sur  = (for f in 4: (for b in 6: (bx(0.16, 1.75, 0.10, -0.755, -0.02, 0.03) + bx(0.16, 1.75, 0.10, 0.755, -0.02, 0.03) + bx(1.75, 0.20, 0.13, 0, 1.70, 0.03) + bx(1.95, 0.07, 0.22, 0, 1.90, 0.07)).move(-7.5 + b * 3, G + f * 2.85 + 0.75, 0))).mat(trimc)
+ac   = acs(W, G, 2.85, 6, [[0, 2], [1, 4], [2, 1], [3, 5], [2, 5]])
+quo  = (for s in [-1, 1]: (for i in 19: bx(0.55 + 0.25 * (i % 2), 0.52, 0.10, s * (W / 2 - 0.30), G + 0.05 + i * 0.6, 0.02))).mat(trimc)
+belt = bx(W + 0.1, 0.28, 0.24, 0, G - 0.14, 0.02).mat(trimc)
+gdoor = (for b in 6: bx(1.75, 2.55, 0.6, -7.5 + b * 3, 0.42, 0))
+g1   = (bx(W, 3.3, 0.34, 0, 0.15, -0.15) - gdoor).mat(stonem)
+gfl  = (for i in 6: bx(W, 0.025, 0.02, 0, 0.62 + i * 0.5, 0.012)).mat(plastic(#6e6453, rough: 0.9))
+gsh  = (for b in [0, 1, 3, 4, 5]: shopf(1.75, 2.55, 2).move(-7.5 + b * 3, 0.42, 0.05)) + (shopf(1.75, 2.55, 2) + doorf(2.45)).move(-1.5, 0.42, 0.05)
+key  = (for b in 6: bx(0.32, 0.42, 0.16, -7.5 + b * 3, 2.88, 0.04)).mat(trimc)
+pl   = bx(W + 0.1, 0.42, 0.46, 0, 0, -0.10).mat(grang) + bx(2.6, 0.28, 0.9, -1.5, 0, 0.4).mat(grang)
+balc(px, py) = (bx(2.5, 0.16, 1.0, 0, 0, 0.5) + bx(0.18, 0.40, 0.7, -0.9, -0.40, 0.35) + bx(0.18, 0.40, 0.7, 0.9, -0.40, 0.35)).move(px, py, 0).mat(trimc) + rail2(px - 1.2, px + 1.2, py + 0.16, 0.95, 0.95, 17, framd) + (for s in [-1.2, 1.2]: (for i in 6: box(0.018, 0.96, 0.018).move(px + s, py + 0.64, 0.12 + i * 0.16)) + box(0.045, 0.045, 0.95).move(px + s, py + 1.11, 0.48)).mat(framd)
+bal  = balc(-4.5, G + 2.85) + balc(4.5, G + 2.85) + balc(-4.5, G + 5.7) + balc(4.5, G + 5.7) + balc(0, G + 8.55) .move(1.5, 0, 0)
+top  = corn(W + 0.5, 15.0, 1, trimc) + (for i in 31: bx(0.16, 0.18, 0.22, -8.85 + i * 0.59, 14.82, 0.09)).mat(trimc) + (bx(W, 0.45, 0.25, 0, 15.3, -0.12) + bx(0.25, 0.45, D - 0.3, W / 2 - 0.12, 15.0, -D / 2) + bx(0.25, 0.45, D - 0.3, -W / 2 + 0.12, 15.0, -D / 2)).mat(beige)
+rf   = roof1(W, D, 15.2) + bx(1.0, 1.4, 1.6, -5, 15.1, -5).mat(plastic(#8e5a42, photo: "concrete", rough: 0.9)) + bx(1.0, 1.4, 1.6, 5, 15.1, -6).mat(plastic(#8e5a42, photo: "concrete", rough: 0.9)) + rants.move(-2, 15.1, -4) + rants.move(6, 15.1, -8)
+pip  = dpipe(-8.85, 0.18, 15, acm) + dpipe(8.85, 0.18, 15, acm)
+export core, wa, ww1, bl, sur, ac, quo, belt, g1, gfl, gsh, key, pl, bal, top, rf, pip

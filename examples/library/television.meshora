@@ -1,0 +1,23 @@
+// 60" television, screen 1.30 x 0.72 m, centred on the origin with a wall mount behind. Front +Z.
+set name = "television"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+satin   = plastic(#101114, rough: 0.36)
+matteb  = plastic(#1b1c20, rough: 0.68)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+steelb  = metal(#26272b, rough: 0.45)
+steelm  = metal(#8d9096, rough: 0.38)
+// button-head socket screw, axis Y, head up at y 0
+scr(r) = lathe([[0, r * -0.05], [r, r * -0.05], [r, 0], [r * 0.96, r * 0.24], [r * 0.7, r * 0.52], [r * 0.46, r * 0.55], [r * 0.42, r * 0.1], [0, r * 0.1]], seg: 14)
+sw = 1.30
+sh = 0.72
+bezel = (extrude(rect(sw + 0.022, sh + 0.024, round: 4mm), 0.030, round: 2.5mm) - box(sw + 0.002, sh + 0.002, 0.02).move(0, 0, 0.022)).move(0, -0.001, 0.002).mat(satin)
+panelb = box(sw + 0.002, sh + 0.002, 0.002).move(0, 0, 0.0150).mat(glossb)
+rim   = (extrude(rect(sw + 0.024, sh + 0.026, round: 5mm), 0.006, round: 1.5mm) - extrude(rect(sw + 0.018, sh + 0.020, round: 4mm), 0.05)).move(0, -0.001, 0.012).mat(steelb)
+back  = blend(box(sw * 0.96, sh * 0.94, 0.020, round: 1cm).move(0, 0, -0.018), box(sw * 0.72, sh * 0.55, 0.045, round: 1.5cm).move(0, -0.10, -0.030), r: 2cm).mat(matteb)
+vents = (for i in 36: box(0.012, 0.045, 0.002, round: 0.8mm).move(-0.42 + i * 0.024, 0.255, -0.0282)).mat(glossb)
+ports = (box(0.16, 0.05, 0.004, round: 2mm).move(0.30, -0.18, -0.0520) + (for i in 4: box(0.016, 0.007, 0.002).move(0.25 + i * 0.030, -0.175, -0.0545))).mat(glossb)
+badge = box(0.050, 0.004, 0.002, round: 0.8mm).move(0, -sh / 2 - 0.0065, 0.0172).mat(steelm)
+led1  = cylinder(0.0022, 0.002).rotate(90, 0, 0).move(sw / 2 - 0.03, -sh / 2 - 0.0065, 0.0170).mat(neon(#ff3b30, glow: 2))
+mount = (box(0.44, 0.42, 0.005, round: 2mm).move(0, 0.0, -0.058) - box(0.30, 0.28, 0.05).move(0, 0, -0.058)).mat(powder) + (for y in [0.15, -0.15]: scr(0.008).rotate(-90, 0, 0).move(0.185, y, -0.0605)).mat(steelm).mirror(x)
+export bezel, panelb, rim, back, vents, ports, badge, led1, mount

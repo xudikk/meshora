@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-22)
 
 - **Phone profile:** `--phone` writes near, mid and far copies from one build. Parts are joined,
   materials without a pattern share one small palette picture, and the far copy is one draw call
@@ -12,6 +12,12 @@
 - **Smooth joins for every closed shape:** `blend()` and its `cut:` now melt lofts, sweeps, cuts, bent
   and subdivided shapes too (before: added unmelted, or left out when grouped with a basic shape).
   New example `controller.meshora`.
+- **Ready models:** 34 new brand-free scripts (cars, buildings, plane tree, bench, street lamp, desk,
+  sofa, gaming PC, monitors, keyboard, shelves, cooler, doors, lights), 59 in all. `meshora library`
+  lists them and prints or saves one; also in Python and npm (`library()`) and as the MCP tool
+  `meshora_library`.
+- Python and npm: `profile`, `ktx2` and `lods` options, lighter copies in the result.
+- Fixed: `--merge` left each part as its own mesh; now it really is one mesh, one draw call per material.
 - Same script, same file: `.subdivide` gave slightly different numbers on every run.
 - `examples/gaming_chair.meshora` rebuilt from scratch: a sculpted bucket seat and backrest with
   padded panels, quilting, piping, stitches, pillows on elastic bands, hinges, 4D armrests and a

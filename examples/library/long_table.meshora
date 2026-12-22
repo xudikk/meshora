@@ -1,0 +1,29 @@
+// Long table, 2.60 x 0.70 x 0.74 m: white top on square steel tube, X braces in every bay, a power socket.
+set name = "long_table"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+satin   = plastic(#101114, rough: 0.36)
+matteb  = plastic(#1b1c20, rough: 0.68)
+rub     = rubber(#17171a)
+steelb  = metal(#26272b, rough: 0.45)
+alu     = metal(#c6c9ce, rough: 0.27)
+lamwhite = plastic(#eeeeec, photo: "plastic", rough: 0.4, size: 0.5)
+// button-head socket screw, axis Y, head up at y 0
+scr(r) = lathe([[0, r * -0.05], [r, r * -0.05], [r, 0], [r * 0.96, r * 0.24], [r * 0.7, r * 0.52], [r * 0.46, r * 0.55], [r * 0.42, r * 0.1], [0, r * 0.1]], seg: 14)
+// square steel tube from a to b along X, Y or Z with softened edges
+tubex(l, s) = box(l, s, s, round: 2mm)
+tubey(l, s) = box(s, l, s, round: 2mm)
+tubez(l, s) = box(s, s, l, round: 2mm)
+footpad(r, h) = lathe([[0, 0], [r, 0], [r, h * 0.35], [r * 0.8, h * 0.5], [r * 0.3, h * 0.55], [r * 0.3, h], [0, h]], seg: 18)
+S = 0.040
+top   = box(2.60, 0.036, 0.70, round: 3mm).move(0, 0.722, 0).mat(lamwhite)
+posts = (for x in [-1.27, 0, 1.27]: tubey(0.692, S).move(x, 0.358, 0.32)).mat(powder).mirror(z)
+rails = (tubex(2.54, S).move(0, 0.684, 0.32) + tubex(2.54, 0.030).move(0, 0.07, 0.32)).mat(powder).mirror(z)
+cross = (for x in [-1.27, 0, 1.27]: tubez(0.64, S - 0.002).move(x, 0.684, 0) + tubez(0.64, 0.030).move(x, 0.07, 0)).mat(powder)
+bay(a, b) = beam([a, 0.09, 0.32], [b, 0.66, 0.32], 0.028) + beam([a, 0.66, 0.32], [b, 0.09, 0.32], 0.0275)
+xs    = (bay(-1.25, -0.02) + bay(0.02, 1.25)).mat(powder).mirror(z)
+endx  = (beam([1.27, 0.09, -0.30], [1.27, 0.66, 0.30], 0.0275) + beam([1.27, 0.09, 0.30], [1.27, 0.66, -0.30], 0.027)).mat(powder).mirror(x)
+bolts = (for x in [-0.635, 0.635]: extrude(ngon(6, 0.03), 0.004, round: 1mm).move(x, 0.375, 0.3355).mat(steelb) + scr(0.007).rotate(90, 0, 0).move(x, 0.375, 0.3375).mat(alu)).mirror(z)
+feet  = (for x in [-1.27, 0, 1.27]: footpad(0.022, 0.014).move(x, 0, 0.32)).mat(rub).mirror(z)
+socket = box(0.09, 0.05, 0.03, round: 4mm).move(-1.27, 0.12, 0.35).mat(satin) + (for i in 2: cylinder(0.014, 0.002).rotate(90, 0, 0).move(-1.29 + i * 0.04, 0.12, 0.366)).mat(matteb)
+export top, posts, rails, cross, xs, endx, bolts, feet, socket

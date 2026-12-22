@@ -67,12 +67,12 @@ and error messages that point to the line and suggest the fix (`unknown method '
   StandardMaterial3D, nothing to set up.
 - **Preview renderer:** software PBR renderer with soft shadows, studio lighting and mipmapped
   textures (iso / front / side / back / top views or a 4-view grid).
-- **For agents:** `meshora mcp` is an MCP server with three tools: `meshora` (script in, report,
-  self-check and preview out, `save` writes the .glb), `meshora_check` (problems plus a 4-view image)
-  and `meshora_docs`. The short language guide lives inside the
+- **For agents:** `meshora mcp` is an MCP server with four tools: `meshora` (script in, report,
+  self-check and preview out, `save` writes the .glb), `meshora_check` (problems plus a 4-view image),
+  `meshora_library` (ready scripts) and `meshora_docs`. The short language guide lives inside the
   tool description, so an agent can model after one call. Headless use: `meshora build - --json`
   reads the script from stdin and prints one JSON line. `llms.txt` is the short guide an agent
-  reads first (about 730 tokens); `llms-full.txt` holds every option.
+  reads first; `llms-full.txt` holds every option.
 - **Light output:** JPEG textures, identical maps stored once, automatic circle and rounding
   resolution, booleans that only touch faces near the cut, no stored tangents (viewers compute them;
   `set tangents = on` adds them), faces buried inside other parts removed. Output passes the
@@ -92,15 +92,21 @@ and error messages that point to the line and suggest the fix (`unknown method '
   compression, see-through glass); `--lod 2` adds two low-detail files; `--merge` makes one mesh
   so many copies render with one draw call per material. Godot keeps the full profile.
 
-| Example | Full (Godot) | Web (three.js) | Web LOD 2 |
-|---|---|---|---|
-| Gaming chair, 1.32 m, leather photo texture | 448 KB | 213 KB | 79 KB |
-| Drinks fridge with cans and bottles | 272 KB | 195 KB | 89 KB |
-| Bookshelf with books | 526 KB | 391 KB | 84 KB |
-| Sofa, fabric photo texture, wrinkles | 593 KB | 393 KB | 60 KB |
-| PC case with fans and glass | 433 KB | 290 KB | 116 KB |
+- **Phone profile:** `--phone` writes near, mid and far copies in one go (`x.glb`, `x.mid.glb`,
+  `x.far.glb`): parts joined, small materials on one shared palette, smaller textures, the far copy
+  in one draw call. `--ktx2` keeps textures compressed in graphics memory (own encoder, nothing to
+  install). `.detail(high)` or `.detail(low)` on a shape keeps it finer or lighter than the rest.
 
-In 0.3 the gaming chair was 1,178 KB (full) with 33,630 triangles; in 0.1.0 it was 4.9 MB.
+| Example | Full (Godot) | Web | Phone near | Phone mid | Phone far |
+|---|---|---|---|---|---|
+| Gaming chair | 854 KB, 16,108 triangles | 476 KB, 104 draw calls | 406 KB, 10 | 155 KB, 7 | 38 KB, 1 |
+| City hatchback | 579 KB, 18,125 | 326 KB, 109 | 346 KB, 10 | 113 KB, 2 | 38 KB, 1 |
+| Three-seat sofa | 593 KB, 4,802 | 394 KB, 18 | 285 KB, 6 | 93 KB, 6 | 14 KB, 1 |
+| Bookshelf with books | 521 KB, 5,063 | 389 KB, 88 | 275 KB, 10 | 82 KB, 7 | 12 KB, 1 |
+| Apartment block | 436 KB, 9,822 | 320 KB, 410 | 353 KB, 15 | 107 KB, 8 | 25 KB, 1 |
+
+Phone columns: `--phone --web --ktx2`, file size and draw calls. All 59 ready models together:
+11.6 MB and 3,890 draw calls with `--web`; 1.1 MB for the far copies.
 
 ### Speed, memory and CAD (0.9)
 
@@ -175,6 +181,7 @@ Prebuilt binaries for Linux, macOS and Windows are attached to each GitHub Relea
 ```python
 import meshora
 meshora.save(open("table.meshora").read(), "table.glb")
+meshora.save(meshora.library("car_sedan"), "car.glb", profile="phone")   # car.glb, car.mid.glb, car.far.glb
 ```
 
 ```js
@@ -188,6 +195,7 @@ require('fs').writeFileSync('table.glb', build(script).glb);
 meshora build <script.meshora> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|low] [--grid]
 meshora check <script.meshora>          # stats, self-check (with fixes) and a 4-view image, or the first error
 meshora render <model.glb|script> -o out.png
+meshora library [name]                   # ready models: list them, or print one script
 meshora docs                             # language reference
 meshora materials                        # material presets
 meshora mcp                              # MCP server on stdio
@@ -212,9 +220,16 @@ Without installing anything: `"command": "npx", "args": ["-y", "meshora", "mcp"]
 
 ## Examples
 
-`examples/` and `examples/library/` hold 22 ready scripts: a gear train on a bracket, furniture (gaming chair, sofa, desk,
-table, bookshelf, bed, floor lamp), weapons (sword, axe, shield), buildings (house, watchtower,
-street lantern), neon shop fittings (PC case, drinks fridge, display table, glass rack), props (a sandbag wall made with a loop), curved shapes and a material sheet. Browse them in 3D on the
+59 ready scripts come with Meshora, without brands, free to use and change like the engine:
+street (cars, buildings, plane tree, bench, lamp, bin), furniture (chair, sofas, desks, tables, bed),
+electronics (gaming PC, monitors, keyboard), shop fittings (cooler, shelves, doors, lights) and props.
+
+```
+meshora library                          # list them
+meshora library car_sedan -o car.meshora # save one, change it, build it
+```
+
+They are the files of `examples/` and `examples/library/`. Browse them in 3D on the
 [documentation site](https://xudikk.github.io/meshora/).
 
 ![Example library](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/library.jpg)

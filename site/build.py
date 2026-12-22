@@ -10,14 +10,14 @@ dist = os.path.join(root, "site", "dist")
 shutil.rmtree(dist, ignore_errors=True)
 os.makedirs(os.path.join(dist, "models"))
 
-CATEGORY = {
-    "gaming_chair": "furniture", "sofa": "furniture", "desk": "furniture", "table": "furniture",
-    "bookshelf": "furniture", "bed": "furniture", "floor_lamp": "furniture",
-    "sword": "weapons", "axe": "weapons", "shield": "weapons",
-    "house": "buildings", "tower": "buildings", "lantern_post": "buildings",
-    "crate_barrel": "props", "shop_counter": "store", "pc_case": "store", "fridge": "store", "pc_table": "store", "glass_rack": "store", "shapes": "shapes", "materials": "materials",
-    "gear_train": "mechanical",
-}
+# groups come from the engine's own list of ready models: a group name, then its indented models
+CATEGORY = {}
+group = "other"
+for line in subprocess.run([bin_, "library"], capture_output=True, text=True).stdout.splitlines():
+    if line.startswith(" "):
+        CATEGORY[line.split()[0]] = group
+    elif line.strip():
+        group = line.strip()
 items = []
 for folder in ["examples", os.path.join("examples", "library")]:
     for f in sorted(os.listdir(os.path.join(root, folder))):

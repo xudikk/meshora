@@ -1,0 +1,28 @@
+// Three 120 mm case fans with light rings in a row on a small base. Front +Z.
+set name = "case_fans"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+whitep  = plastic(#e6e7ea, rough: 0.42)
+rub     = rubber(#17171a)
+steelm  = metal(#8d9096, rough: 0.38)
+rgb     = neon(#2f9dff, glow: 2.2)
+fcol = whitep
+// ---- fan: frame, corner pads, struts, light ring. Axis Z, air side +Z
+fan(s) = ((extrude(rect(s, s, round: 5mm), 0.025, round: 1.2mm) - cylinder(s * 0.468, 0.06, seg: 48).rotate(90, 0, 0)).mat(fcol)
+  + (box(0.017, 0.017, 0.0262, round: 3mm).move(s * 0.43, s * 0.43, 0).mirror(x).mirror(y)).mat(rub)
+  + (cylinder(0.0032, 0.0275, seg: 10).rotate(90, 0, 0).move(s * 0.4375, s * 0.4375, 0).mirror(x).mirror(y)).mat(steelm)
+  + (cylinder(s * 0.17, 0.004, seg: 28).rotate(90, 0, 0).move(0, 0, -0.0105) + (for a in [20, 140, 260]: box(s * 0.46, 0.005, 0.004).move(s * 0.25, 0, -0.0105).rotate(0, 0, a))).mat(fcol)
+  + tube(s * 0.4665, 0.017, 0.0022, seg: 48).rotate(90, 0, 0).move(0, 0, 0.001).mat(rgb))
+// Blades and hub of a 120 mm fan: rotor(size). Axis Z.
+sec(r, a, c, tw) = [[-c, 0], [-c * 0.4, 0.0011], [c * 0.4, 0.0012], [c, 0.0002], [c * 0.4, -0.0002], [-c * 0.4, -0.0004]]
+bpt(p, r, a, tw) = bq(p[0] * cos(tw) - p[1] * sin(tw), p[0] * sin(tw) + p[1] * cos(tw), r, a)
+bq(u, z, r, a) = [r * cos(a + u / r * 57.3), r * sin(a + u / r * 57.3), z]
+ring1(r, a, c, tw) = for p in sec(r, a, c, tw): bpt(p, r, a, tw)
+blade = loft([ring1(0.019, 0, 0.0085, 42), ring1(0.028, 4, 0.0125, 36), ring1(0.038, 11, 0.0165, 30), ring1(0.047, 21, 0.0195, 25), ring1(0.0535, 31, 0.0205, 22)])
+rhub = lathe([[0, -0.009], [0.0200, -0.009], [0.0205, 0.004], [0.0190, 0.0085], [0.0150, 0.0095], [0.0145, 0.0088], [0, 0.0088]], seg: 32).rotate(90, 0, 0)
+rotor(s) = (blade.radial(9, axis: z) + rhub).scale(s / 0.12)
+fk(px) = (fan(0.12) + rotor(0.12).mat(plastic(#eef0f5, rough: 0.3)) + tube(0.0585, 0.0035, 0.0018, seg: 48).rotate(90, 0, 0).move(0, 0, 0.0125).mat(rgb) + tube(0.0150, 0.0030, 0.0020, seg: 28).rotate(90, 0, 0).move(0, 0, 0.0100).mat(rgb)).move(px, 0.0665, 0)
+fans = fk(-0.1235) + fk(0) + fk(0.1235)
+base = box(0.390, 0.0070, 0.060, round: 2mm).move(0, 0.0035, 0).mat(powder)
+wires = (for x in [-0.075, 0.0485, 0.172]: sweep(circle(0.0014, seg: 6), spline([[x, 0.014, -0.012], [x + 0.004, 0.009, -0.022], [x - 0.010, 0.0085, -0.028], [x - 0.05, 0.0085, -0.026]], 5))).mat(rub)
+export fans, base, wires

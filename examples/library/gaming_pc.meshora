@@ -1,0 +1,119 @@
+// Gaming PC, 0.21 x 0.43 x 0.40 m: slatted front, two fans, air cooler, graphics card, cables. Glass side -X, front +Z.
+set name = "gaming_pc"
+satin   = plastic(#101114, rough: 0.36)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+greyp   = plastic(#5b5e64, rough: 0.5)
+whitep  = plastic(#e6e7ea, rough: 0.42)
+rub     = rubber(#17171a)
+steelb  = metal(#26272b, rough: 0.45)
+steelm  = metal(#8d9096, rough: 0.38)
+alu     = metal(#c6c9ce, rough: 0.27)
+copper  = metal(#c47a4c, rough: 0.28)
+rgb     = neon(#2f9dff, glow: 2.2)
+W = 0.21
+H = 0.43
+D = 0.40
+floorY = 0.105
+bx = 0.088
+body = plastic(#1a1b1e, rough: 0.58)
+trim = plastic(#25272c, rough: 0.4)
+vent = plastic(#1b1c20, rough: 0.5, size: 0.028)
+fcol = plastic(#15161a, rough: 0.55)
+armor = metal(#3a3c43, rough: 0.45)
+ramc = metal(#2c2e34, rough: 0.45)
+gpuc = plastic(#2a2c31, rough: 0.45)
+gpub = plastic(#1b1c20, rough: 0.5)
+sleeve = plastic(#111114, rough: 0.6)
+// Inside: change W, H, D (case size), floorY (top of the PSU shroud) or bx (motherboard face) and the parts follow.
+pcbm  = plastic(#14161b, rough: 0.6)
+port  = plastic(#050506, rough: 0.4)
+bTop = H - 0.035
+bZ0 = -D / 2 + 0.030
+cpuY = bTop - 0.088
+cpuZ = bZ0 + 0.100
+// ---- rotor: hub and nine swept, twisted blades of a 120 mm fan
+bsec(r, a, c, tw) = [[-c, 0], [-c * 0.4, 0.0011], [c * 0.4, 0.0012], [c, 0.0002], [c * 0.4, -0.0002], [-c * 0.4, -0.0004]]
+bpt(p, r, a, tw) = bq(p[0] * cos(tw) - p[1] * sin(tw), p[0] * sin(tw) + p[1] * cos(tw), r, a)
+bq(u, z, r, a) = [r * cos(a + u / r * 57.3), r * sin(a + u / r * 57.3), z]
+ring1(r, a, c, tw) = for p in bsec(r, a, c, tw): bpt(p, r, a, tw)
+blade = loft([ring1(0.019, 0, 0.0085, 42), ring1(0.028, 4, 0.0125, 36), ring1(0.038, 11, 0.0165, 30), ring1(0.047, 21, 0.0195, 25), ring1(0.0535, 31, 0.0205, 22)]).mat(fcol)
+hubf  = lathe([[0, -0.009], [0.0200, -0.009], [0.0205, 0.004], [0.0190, 0.0085], [0.0150, 0.0095], [0, 0.0088]], seg: 28).rotate(90, 0, 0).mat(fcol)
+// ---- fan: frame, corner pads, struts, light ring, rotor. Axis Z, air side +Z
+fan(s) = ((extrude(rect(s, s, round: 5mm), 0.025, round: 1.2mm) - cylinder(s * 0.468, 0.06, seg: 48).rotate(90, 0, 0)).mat(fcol)
+  + (box(0.017, 0.017, 0.0262, round: 3mm).move(s * 0.43, s * 0.43, 0).mirror(x).mirror(y)).mat(rub)
+  + (cylinder(0.0032, 0.0275, seg: 10).rotate(90, 0, 0).move(s * 0.4375, s * 0.4375, 0).mirror(x).mirror(y)).mat(steelm)
+  + (cylinder(s * 0.17, 0.004, seg: 28).rotate(90, 0, 0).move(0, 0, -0.0105) + (for a in [20, 140, 260]: box(s * 0.46, 0.005, 0.004).move(s * 0.25, 0, -0.0105).rotate(0, 0, a))).mat(fcol)
+  + tube(s * 0.4665, 0.017, 0.0022, seg: 48).rotate(90, 0, 0).move(0, 0, 0.001).mat(rgb)
+  + (blade.radial(9, axis: z) + hubf).scale(s / 0.12))
+// ---- motherboard: heatsinks, I/O cover, slots, chokes, headers
+bW = min(0.244, D - 0.10)
+bH = min(0.305, H - floorY - 0.05)
+bY = bTop - bH / 2
+bZ = bZ0 + bW / 2
+board = box(0.0018, bH, bW).move(bx, bY, bZ).mat(pcbm)
+armorb = (extrude([[0, 0], [0.034, 0], [0.034, 0.085], [0.024, 0.108], [0, 0.108]], 0.030, round: 2mm).rotate(0, 90, 0).rotate(0, 90, 0).rotate(0, -90, 0).move(bx - 0.0155, bTop - 0.118, bZ0 + 0.034)).mat(armor)
+fins(n, w, h, d) = for i in n: box(d, h, w / n * 0.55, round: 0.3mm).move(0, 0, (i - (n - 1) / 2) * w / n)
+vrm   = (box(0.012, 0.026, 0.100, round: 1.5mm).move(bx - 0.007, bTop - 0.018, bZ0 + 0.090) + fins(11, 0.100, 0.026, 0.011).move(bx - 0.017, bTop - 0.018, bZ0 + 0.090)).mat(armor)
+chip  = (extrude([[-0.075, -0.070], [0.060, -0.070], [0.075, -0.050], [0.075, 0.035], [0.050, 0.070], [-0.075, 0.070]], 0.007, round: 1.2mm).rotate(0, -90, 0).move(bx - 0.005, bY - bH * 0.27, bZ - 0.012)).mat(armor)
+chipled = box(0.001, 0.0022, 0.13).move(bx - 0.0090, bY - bH * 0.27 + 0.045, bZ - 0.012).mat(rgb)
+slots = (box(0.010, 0.0075, 0.090, round: 1mm).move(bx - 0.006, cpuY - 0.115, bZ0 + 0.072) + box(0.0085, 0.007, 0.090, round: 1mm).move(bx - 0.0055, cpuY - 0.175, bZ0 + 0.072)).mat(alu)
+choke = (for i in 7: box(0.007, 0.008, 0.007, round: 1mm).move(bx - 0.0045, bTop - 0.040, bZ0 + 0.052 + i * 0.0125)).mat(greyp)
+caps1 = (for i in 6: cylinder(0.0032, 0.010, seg: 10).rotate(0, 0, 90).move(bx - 0.006, bY - bH * 0.44, bZ0 + 0.05 + i * 0.012)).mat(steelm)
+atx   = box(0.012, 0.052, 0.0095, round: 1mm).move(bx - 0.007, bY + 0.030, bZ0 + bW - 0.007).mat(port)
+rams  = (for i in 4: extrude([[0, -0.066], [0.034, -0.066], [0.040, -0.058], [0.040, 0.058], [0.034, 0.066], [0, 0.066]], 0.0068, round: 0.8mm).rotate(0, 0, 180).move(bx - 0.003, cpuY, cpuZ + 0.060 + i * 0.0088)).mat(ramc)
+ramg  = (for i in 4: extrude([[0.037, -0.064], [0.0455, -0.054], [0.0455, 0.054], [0.037, 0.064]], 0.0052, round: 1mm).rotate(0, 0, 180).move(bx - 0.003, cpuY, cpuZ + 0.060 + i * 0.0088)).mat(rgb)
+mobo  = board + armorb + vrm + chip + chipled + slots + choke + caps1 + atx + rams + ramg
+// ---- graphics card lying in its slot: shroud with cut lines, fin stack, backplate, bracket, glowing name plate
+gl = min(0.318, D - 0.075)
+gw = min(0.135, bx + W / 2 - 0.022)
+gx = bx - 0.004 - gw / 2
+gy = cpuY - 0.142
+gz = -D / 2 + 0.014 + gl / 2
+gside = [[-0.5, -0.026], [-0.40, -0.030], [-0.12, -0.030], [-0.09, -0.022], [0.06, -0.022], [0.10, -0.030], [0.44, -0.030], [0.5, -0.020], [0.5, 0.010], [0.46, 0.016], [0.12, 0.016], [0.08, 0.008], [-0.10, 0.008], [-0.14, 0.016], [-0.5, 0.016]]
+gpu = ((extrude(for p in gside: [p[0] * gl, p[1]], gw - 0.006, round: 2mm).rotate(0, 90, 0).move(-0.002, 0, 0).mat(gpuc)
+  + box(gw - 0.012, 0.016, gl - 0.010).move(0.002, 0.012, 0).mat(steelb)
+  + (for i in 44: box(0.0006, 0.016, 0.0042).move(-gw / 2 + 0.0035, 0.0125, (i - 21.5) * (gl - 0.02) / 44)).mat(alu)
+  + extrude(rect(gw - 0.002, gl, round: 4mm), 0.0018, round: 0.4mm).rotate(90, 0, 0).move(0, 0.0215, 0).mat(gpub)
+  + (for i in 7: box(gw * 0.55, 0.0008, 0.003).rotate(0, 24, 0).move(0, 0.0226, gl * 0.18 + i * 0.011)).mat(port)
+  + box(0.0014, 0.007, gl * 0.34).move(-gw / 2 - 0.0002, -0.004, 0.0).mat(rgb)
+  + box(0.115, 0.050, 0.0015).move(gw / 2 - 0.0575, 0.000, -gl / 2 - 0.001).mat(steelm)
+  + box(0.022, 0.007, 0.011, round: 1mm).move(gw / 2 - 0.045, 0.024, gl * 0.30).mat(port)).move(gx, gy, gz))
+gcable = (for i in 6: sweep(circle(0.0019, seg: 6), spline([[gx + gw / 2 - 0.054 + i * 0.0036, gy + 0.027, gz + gl * 0.30], [gx + gw / 2 - 0.054 + i * 0.0036, gy + 0.050, gz + gl * 0.31], [gx + gw / 2 - 0.040 + i * 0.0036, gy + 0.040, gz + gl * 0.42], [bx - 0.026 + i * 0.0036, gy + 0.010, min(gz + gl * 0.5 + 0.01, D / 2 - 0.045)], [bx - 0.012 + i * 0.002, gy - 0.03, min(gz + gl * 0.5 + 0.02, D / 2 - 0.042)]], 5))).mat(sleeve)
+// ---- 24-pin cable with combs, into a rubber grommet
+zg = min(bZ0 + bW + 0.024, D / 2 - 0.045)
+acable = (for i in 10: sweep(circle(0.0019, seg: 6), spline([[bx - 0.012, bY + 0.008 + i * 0.0045, zg - 0.029], [bx - 0.032, bY + 0.007 + i * 0.0045, zg - 0.020], [bx - 0.030, bY + 0.005 + i * 0.0045, zg - 0.004], [bx - 0.004, bY + 0.003 + i * 0.0045, zg + 0.003]], 5))).mat(sleeve)
+combs = box(0.0035, 0.050, 0.0045, round: 1mm).move(bx - 0.034, bY + 0.027, zg - 0.012).mat(satin)
+grom = (box(0.004, 0.080, 0.026, round: 1.5mm).move(bx + 0.001, bY + 0.024, zg + 0.004)).mat(rub)
+cables = gcable + acable + combs + grom
+// ---- tower cooler
+hx = min(0.155, bx + W / 2 - 0.025)
+finstack = (for i in 36: box(0.0009, 0.118, 0.048, round: 0.2mm).move(bx - 0.034 - i * (hx - 0.036) / 36, cpuY, cpuZ)).mat(alu)
+pipes = (for i in 4: sweep(circle(0.003, seg: 8), spline([[bx - 0.010, cpuY - 0.012, cpuZ - 0.018 + i * 0.012], [bx - 0.022, cpuY - 0.030, cpuZ - 0.018 + i * 0.012], [bx - 0.036, cpuY - 0.046, cpuZ - 0.018 + i * 0.012], [bx - hx + 0.001, cpuY - 0.046, cpuZ - 0.018 + i * 0.012]], 5)) + sweep(circle(0.003, seg: 8), spline([[bx - 0.010, cpuY + 0.012, cpuZ - 0.018 + i * 0.012], [bx - 0.022, cpuY + 0.030, cpuZ - 0.018 + i * 0.012], [bx - 0.036, cpuY + 0.046, cpuZ - 0.018 + i * 0.012], [bx - hx + 0.001, cpuY + 0.046, cpuZ - 0.018 + i * 0.012]], 5))).mat(copper)
+ctop  = (box(0.006, 0.120, 0.052, round: 1.5mm).move(bx - hx + 0.0005, cpuY, cpuZ).mat(armor) + box(0.0012, 0.004, 0.036).move(bx - hx - 0.003, cpuY, cpuZ).mat(rgb))
+cold  = box(0.024, 0.042, 0.042, round: 2mm).move(bx - 0.014, cpuY, cpuZ).mat(alu)
+aircool = finstack + pipes + ctop + cold + fan(0.12).move(bx - hx / 2 - 0.012, cpuY, cpuZ + 0.038)
+shell = (box(0.006, H - 0.022, D - 0.012, round: 1.5mm).move(W / 2 - 0.003, H / 2 + 0.008, 0) + box(W, 0.010, D, round: 3mm).move(0, 0.022, 0) + (box(W, 0.012, D, round: 4mm) - box(W - 0.06, 0.05, D - 0.16).move(0, 0, -0.03)).move(0, H - 0.006, 0) + (box(W, H - 0.03, 0.008, round: 1mm) - cylinder(0.056, 0.1).rotate(90, 0, 0).move((-W / 2 + bx) / 2, bTop - 0.068 - H / 2 - 0.004, 0)).move(0, H / 2 + 0.004, -D / 2 + 0.004)).mat(body)
+roofm = box(W - 0.058, 0.0016, D - 0.158, round: 0.5mm).move(0, H - 0.0045, -0.03).mat(vent)
+posts = (box(0.014, H - 0.03, 0.014, round: 3mm).move(-W / 2 + 0.007, H / 2 + 0.004, D / 2 - 0.018).mirror(z)).mat(body)
+tray  = box(0.0015, H - 0.05, D - 0.02).move(bx + 0.004, H / 2 + 0.006, 0).mat(body)
+// moulded front: a frame, a solid strip on the right and slanted slats over the fans
+fw = W - 0.002
+frontf = (extrude(rect(fw, H - 0.022, round: 9mm), 0.030, round: 5mm) - extrude(rect(0.138, H - 0.075, round: 5mm), 0.08).move(-0.022, 0.002, 0)).move(0, H / 2 + 0.006, D / 2 + 0.006).mat(body)
+slats = (for i in 24: box(0.142, 0.0045, 0.014, round: 1mm).rotate(-28, 0, 0).move(-0.022, 0.052 + i * 0.0148, D / 2 + 0.010)).mat(trim)
+sheet = box(0.140, H - 0.075, 0.0012).move(-0.022, H / 2 + 0.008, D / 2 - 0.002).mat(vent)
+strip2 = box(0.0026, H - 0.12, 0.002, round: 0.6mm).move(0.068, H / 2 + 0.008, D / 2 + 0.0208).mat(rgb)
+fans2 = for i in 2: fan(0.12).move(-0.022, floorY + 0.078 + i * 0.1215, D / 2 - 0.0152)
+rear  = fan(0.12).rotate(0, 180, 0).move((-W / 2 + bx) / 2, bTop - 0.068, -D / 2 + 0.022)
+shroud = (box(W - 0.018, 0.0015, D - 0.030).move(0.002, floorY, -0.006) + box(0.0015, floorY - 0.030, D - 0.030).move(-W / 2 + 0.012, floorY / 2 + 0.015, -0.006)).mat(body)
+shv   = (for i in 9: box(0.0008, 0.040, 0.005, round: 0.3mm).rotate(20, 0, 0).move(-W / 2 + 0.0109, floorY / 2 + 0.012, -0.12 + i * 0.013)).mat(port)
+gh = H - 0.034
+glassp = box(0.004, gh, D - 0.012, round: 1mm).move(-W / 2 - 0.0005, H / 2 + 0.006, 0).mat(glass(#3a444c, opacity: 0.16))
+print = (box(0.0008, gh - 0.004, D - 0.016) - box(0.01, gh - 0.030, D - 0.044)).move(-W / 2 + 0.0022, H / 2 + 0.006, 0).mat(glossb)
+tscr = lathe([[0, 0], [0.0065, 0], [0.0065, 0.005], [0.0055, 0.0065], [0, 0.0065]], seg: 18).rotate(0, 0, 90)
+thumb = (tscr.move(-W / 2 - 0.0022, H / 2 + 0.006 + gh / 2 - 0.013, D / 2 - 0.020) + tscr.move(-W / 2 - 0.0022, H / 2 + 0.006 - gh / 2 + 0.013, D / 2 - 0.020)).mat(steelm).mirror(z)
+io    = (cylinder(0.0075, 0.004, round: 1mm).move(0.050, H + 0.001, D / 2 - 0.022)).mat(alu) + (box(0.0135, 0.001, 0.0062).move(0.020, H + 0.0002, D / 2 - 0.022).array(2, -0.022, 0, 0)).mat(port)
+pci   = (for i in 5: box(0.112, 0.0135, 0.0012).move(bx - 0.066, cpuY - 0.100 - i * 0.0203, -D / 2 - 0.0002)).mat(vent)
+iosh  = box(0.040, 0.150, 0.0012).move(bx - 0.026, bTop - 0.082, -D / 2 - 0.0002).mat(steelm) + (for i in 6: box(0.016, 0.008, 0.002).move(bx - 0.024, bTop - 0.022 - i * 0.017, -D / 2 - 0.0008)).mat(port)
+psub  = box(0.146, 0.074, 0.0012).move(0.006, 0.066, -D / 2 - 0.0002).mat(vent)
+feet  = (cylinder(0.016, 0.017, round: 3mm).move(W / 2 - 0.032, 0.0085, D / 2 - 0.045)).mat(rub).mirror(x).mirror(z)
+export shell, roofm, posts, tray, frontf, slats, sheet, strip2, fans2, rear, shroud, shv, mobo, gpu, cables, aircool, print, thumb, io, pci, iosh, psub, feet, glassp

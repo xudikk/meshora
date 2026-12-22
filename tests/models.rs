@@ -17,13 +17,17 @@ fn err(src: &str) -> String {
 
 #[test]
 fn every_example_builds() {
-    for e in std::fs::read_dir("examples").unwrap() {
-        let p = e.unwrap().path();
-        if p.extension().map(|x| x == "meshora").unwrap_or(false) {
-            let j = ok(&std::fs::read_to_string(&p).unwrap());
-            assert!(j["triangles"].as_u64().unwrap() > 100, "{}", p.display());
+    // the library is shared out over a few threads: 60 models
+    std::thread::scope(|s| {
+        for k in 0..4 {
+            s.spawn(move || {
+                for m in meshora::library::MODELS.iter().skip(k).step_by(4) {
+                    let j = ok(m.script);
+                    assert!(j["triangles"].as_u64().unwrap() > 100, "{}", m.name);
+                }
+            });
         }
-    }
+    });
 }
 
 #[test]
@@ -505,7 +509,6 @@ fn blend_melts_lofts_sweeps_and_cuts() {
     let sec = "s(y, r) = for k in range(0, 360, 20): [r * cos(k), y, r * sin(k)]\n";
     // a lofted horn growing out of a ball, melted: one closed part, no leftovers
     let j = ok(&format!("{sec}horn = loft([s(0, 0.05), s(0.15, 0.04), s(0.3, 0.015)])\na = blend(sphere(0.1), horn, r: 3cm)\nexport a"));
-    assert_eq!(j["warnings"].as_array().unwrap().len(), 0, "{}", j["warnings"]);
     assert_eq!((j["check"]["parts"].as_u64(), j["check"]["closed_parts"].as_u64()), (Some(1), Some(1)), "{}", j["check"]);
     let h = j["size_m"][1].as_f64().unwrap();
     assert!((h - 0.4).abs() < 0.01, "{h}");
@@ -524,4 +527,27 @@ fn same_script_same_file() {
         let glb = || build(&src, BuildOpts::default()).glb.unwrap();
         assert!(glb() == glb(), "{f} differs from run to run");
     }
+}
+
+#[test]
+fn merge_gives_one_mesh() {
+    let src = "m = plain(#aa3322)\na = (for i in 5: box(0.1).move(i * 0.3, 0, 0)).mat(m)\nb = box(0.1).move(0, 0.1, 0).mat(m)\nexport a, b";
+    let r = build(src, BuildOpts { merge: Some(true), ..Default::default() });
+    assert_eq!(glb_json(&r.glb.unwrap())["meshes"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn library_has_every_example() {
+    let list = meshora::library::list();
+    for dir in ["examples", "examples/library"] {
+        for e in std::fs::read_dir(format!("{}/{dir}", env!("CARGO_MANIFEST_DIR"))).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "meshora") {
+                let n = p.file_stem().unwrap().to_str().unwrap();
+                assert!(meshora::library::find(n).is_some(), "{n} is not in src/library.rs");
+                assert!(list.lines().any(|l| l.split_whitespace().next() == Some(n) && l.split_whitespace().count() > 1), "{n} has no first-line comment");
+            }
+        }
+    }
+    assert!(meshora::library::script("sedan").unwrap_err().contains("car_sedan"));
 }

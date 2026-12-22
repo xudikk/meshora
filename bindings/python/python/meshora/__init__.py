@@ -8,13 +8,13 @@ The command line tool is installed too: `meshora build model.meshora -o model.gl
 """
 import json as _json
 import sys as _sys
-from dataclasses import dataclass as _dataclass
+from dataclasses import dataclass as _dataclass, field as _field
 from typing import Optional as _Optional
 
 from . import _meshora
 
-__all__ = ["build", "save", "reference", "cheatsheet", "Result"]
-__version__ = "0.9.0"
+__all__ = ["build", "save", "reference", "cheatsheet", "library", "Result"]
+__version__ = "0.10.0"
 
 
 @_dataclass
@@ -24,21 +24,35 @@ class Result:
     info: dict
     glb: bytes
     png: _Optional[bytes]
+    #: lighter copies by name: "mid" and "far" with a phone profile, "lod1"... with `lods`
+    lods: dict = _field(default_factory=dict)
 
 
-def build(script: str, preview: bool = False, view: str = "iso") -> Result:
-    """Build a script. `preview=True` also renders a PNG (view: iso, front, side, back, top, grid)."""
-    d = _meshora.build(script, preview, view)
-    return Result(d["ok"], d["report"], _json.loads(d["info"]), d["glb"], d["png"])
+def build(script: str, preview: bool = False, view: str = "iso", profile: _Optional[str] = None,
+          ktx2: _Optional[bool] = None, lods: _Optional[int] = None) -> Result:
+    """Build a script. `preview=True` also renders a PNG (view: iso, front, side, back, top, grid).
+
+    profile: full (default), web (three.js), phone (near, mid and far copies, few draw calls)
+    or phone-web. ktx2: textures that stay compressed in graphics memory. lods: 0 to 3 copies.
+    """
+    d = _meshora.build(script, preview, view, profile, ktx2, lods)
+    info = _json.loads(d["info"])
+    copies = {i["name"]: b for i, b in zip(info.get("lods", []), d["lods"])}
+    return Result(d["ok"], d["report"], info, d["glb"], d["png"], copies)
 
 
-def save(script: str, path: str) -> Result:
-    """Build a script and write the .glb file. Raises ValueError with the error line on failure."""
-    r = build(script)
+def save(script: str, path: str, **options) -> Result:
+    """Build a script and write the .glb file, with lighter copies next to it (name.mid.glb,
+    name.far.glb) when `profile="phone"`. Raises ValueError with the error line on failure."""
+    r = build(script, **options)
     if not r.ok:
         raise ValueError(r.report.strip())
     with open(path, "wb") as f:
         f.write(r.glb)
+    stem = path[:-4] if path.endswith(".glb") else path
+    for name, data in r.lods.items():
+        with open(f"{stem}.{name}.glb", "wb") as f:
+            f.write(data)
     return r
 
 
@@ -50,6 +64,11 @@ def reference() -> str:
 def cheatsheet() -> str:
     """One-screen summary of the language, handy inside prompts."""
     return _meshora.cheatsheet()
+
+
+def library(name: _Optional[str] = None) -> _Optional[str]:
+    """Ready models: without a name the list, with a name that script (None when there is none)."""
+    return _meshora.library(name)
 
 
 _RAW = "https://raw.githubusercontent.com/xudikk/meshora/main/textures/"

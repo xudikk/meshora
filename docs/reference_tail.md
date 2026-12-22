@@ -102,6 +102,13 @@ no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` ab
 `glass` adds `KHR_materials_transmission` and `KHR_materials_ior`, so viewers that support them
 draw real see-through glass; Godot uses the alpha.
 
+## Ready models
+
+`meshora library` lists the scripts that come with Meshora (street, furniture, electronics, shop,
+props); `meshora library car_sedan` prints one and `-o car.meshora` saves it. Python and npm have
+`library(name)`, MCP has the tool `meshora_library`. Start from one that is close: change sizes and
+colours at the top, build again. They hold no brands and have the same free license as the engine.
+
 ## Phones: near, mid and far in one go
 
 `meshora build chair.meshora -o chair.glb --phone` (or `set profile = phone`; MCP `profile: "phone"`)

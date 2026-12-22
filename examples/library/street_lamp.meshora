@@ -1,0 +1,16 @@
+// Street lamp, 7.6 m: fluted base, tapered pole, curved arm to +X with a flat LED head.
+set name = "street_lamp"
+set compact = low
+steelb  = metal(#26272b, rough: 0.45)
+steelm  = metal(#8d9096, rough: 0.38)
+ir = metal(#25282c, rough: 0.5)
+base = (lathe([[0, 0], [0.24, 0], [0.24, 0.05], [0.20, 0.08], [0.17, 0.14], [0.165, 0.62], [0.180, 0.66], [0.180, 0.72], [0.13, 0.80], [0.095, 0.92], [0.090, 1.05], [0.105, 1.08], [0.105, 1.12], [0.080, 1.16], [0, 1.16]], seg: 28) + (for a in range(0, 360, 30): box(0.020, 0.44, 0.012, round: 4mm).move(0, 0.38, 0.167).rotate(0, a, 0))).mat(ir)
+hatch = (box(0.10, 0.26, 0.010, round: 3mm).move(0, 0.38, 0.170) + cylinder(0.008, 0.012, seg: 8).rotate(90, 0, 0).move(0.03, 0.38, 0.176)).mat(steelb)
+bolts = (for a in [45, 135, 225, 315]: (cylinder(0.016, 0.03, seg: 6).move(0.205, 0.062, 0)).rotate(0, a, 0)).mat(steelm)
+pole = cylinder(0.078, 5.95, top: 0.050, seg: 20).move(0, 4.10, 0).mat(ir)
+rings = (for y in [2.6, 7.02]: lathe([[0.05, -0.03], [0.088, -0.03], [0.095, 0], [0.088, 0.03], [0.05, 0.03]], seg: 20).move(0, y, 0)).mat(ir)
+arm = sweep(circle(0.034, seg: 12), spline([[0, 6.95, 0], [0.03, 7.25, 0], [0.30, 7.52, 0], [0.90, 7.60, 0], [1.75, 7.56, 0]], 7)).mat(ir) + sweep(circle(0.014, seg: 8), spline([[0.03, 6.60, 0], [0.45, 6.75, 0], [0.75, 7.20, 0], [0.80, 7.58, 0]], 6)).mat(ir)
+head = loft([(for p in rect(0.10, 0.16, round: 3cm): [1.70, 7.56 + p[0] * 0.5, p[1]]), (for p in rect(0.13, 0.30, round: 4cm): [1.85, 7.555 + p[0] * 0.5, p[1]]), (for p in rect(0.12, 0.32, round: 4cm): [2.20, 7.54 + p[0] * 0.5, p[1]]), (for p in rect(0.06, 0.24, round: 2cm): [2.34, 7.53 + p[0] * 0.5, p[1]])]).mat(ir)
+ledp = box(0.36, 0.012, 0.22, round: 4mm).rotate(0, 0, -2).move(2.05, 7.512, 0).mat(neon(#ffe6bd, glow: 3))
+fin = (for i in 6: box(0.006, 0.05, 0.24).move(1.92 + i * 0.045, 7.600, 0)).mat(ir)
+export base, hatch, bolts, pole, rings, arm, head, ledp, fin

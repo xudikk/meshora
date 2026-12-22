@@ -1,0 +1,28 @@
+// 24" monitor with a round-backed white shell and a disc foot. Front +Z.
+set name = "monitor_24"
+set compact = low
+satin   = plastic(#101114, rough: 0.36)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+greyp   = plastic(#5b5e64, rough: 0.5)
+rub     = rubber(#17171a)
+steelm  = metal(#8d9096, rough: 0.38)
+alu     = metal(#c6c9ce, rough: 0.27)
+sw = 0.5313
+sh = 0.2989
+y0 = 0.128
+cy = y0 + sh / 2
+shell = plastic(#e6e8ec, rough: 0.35)
+frame = (extrude(rect(sw + 0.018, sh + 0.034, round: 7mm), 0.018, round: 3mm) - box(sw + 0.001, sh + 0.001, 0.012).move(0, 0.008, 0.013)).move(0, cy - 0.008, 0).mat(satin)
+panelb = box(sw + 0.001, sh + 0.001, 0.001).move(0, cy, 0.0077).mat(glossb)
+se(v) = v / max(sqrt(abs(v)), 0.0001)
+rr(a, b, z) = for t in range(0, 360, 7.5): [a * se(cos(t)), b * se(sin(t)) + cy - 0.006, z]
+back  = loft([rr(0.268, 0.160, -0.006), rr(0.266, 0.158, -0.014), rr(0.245, 0.142, -0.028), rr(0.195, 0.108, -0.043), rr(0.120, 0.064, -0.052), rr(0.05, 0.028, -0.054)]).mat(shell)
+vents = (for i in 26: cylinder(0.0019, 0.003, seg: 8).rotate(90, 0, 0).move(-0.10 + i * 0.008, cy + 0.090, -0.0462)).mat(glossb) + (for i in 25: cylinder(0.0019, 0.003, seg: 8).rotate(90, 0, 0).move(-0.096 + i * 0.008, cy + 0.082, -0.0480)).mat(glossb)
+strip1 = box(0.12, 0.0025, 0.001, round: 0.4mm).move(0, y0 - 0.0125, 0.0093).mat(steelm)
+btns  = (for i in 4: box(0.009, 0.003, 0.006, round: 1mm).move(0.19 + i * 0.013, y0 - 0.0262, 0.001)).mat(greyp) + cylinder(0.0013, 0.0012, seg: 10).rotate(90, 0, 0).move(0.245, y0 - 0.0125, 0.0092).mat(neon(#5cb8ff, glow: 2))
+arm   = sweep(rect(0.044, 0.010, round: 3mm), spline([[0, 0.010, -0.040], [0, 0.030, -0.078], [0, 0.10, -0.094], [0, 0.20, -0.088], [0, cy - 0.02, -0.068], [0, cy - 0.005, -0.056]], 7)).mat(alu)
+hub   = cylinder(0.030, 0.012, round: 3mm, seg: 32).rotate(90, 0, 0).move(0, cy - 0.006, -0.058).mat(shell)
+foot  = lathe([[0, 0.002], [0.106, 0.002], [0.110, 0.004], [0.108, 0.009], [0.085, 0.0125], [0.030, 0.0145], [0, 0.0148]], seg: 48).move(0, 0, -0.022).mat(alu)
+pad   = lathe([[0.092, 0], [0.102, 0], [0.102, 0.003], [0.092, 0.003], [0.092, 0]], seg: 40).move(0, 0, -0.022).mat(rub)
+cable = sweep(circle(0.003, seg: 8), spline([[-0.04, cy - 0.10, -0.040], [-0.045, 0.12, -0.070], [-0.05, 0.04, -0.12], [-0.08, 0.0100, -0.15], [-0.14, 0.004, -0.16]], 6)).mat(rub)
+export frame, panelb, back, vents, strip1, btns, arm, hub, foot, pad, cable

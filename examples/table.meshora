@@ -1,3 +1,4 @@
+// Side table with four tapered legs.
 set name = "table"
 oak   = wood(color: #b98a58, color2: #6e4527, rough: 0.5)
 steel = metal(color: #2a2a2c, rough: 0.4)

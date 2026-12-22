@@ -1,0 +1,16 @@
+// Wall shelving, 4.88 x 0.42 x 2.48 m: four bays, three levels, light under the front edges.
+set name = "display_shelving"
+set compact = low
+satin   = plastic(#101114, rough: 0.36)
+alu     = metal(#c6c9ce, rough: 0.27)
+lamblack = plastic(#1d1e22, photo: "plastic", rough: 0.5, size: 0.5)
+up  = (for x in [-2.42, -1.21, 0, 1.21, 2.42]: box(0.036, 2.45, 0.42, round: 2mm).move(x, 1.225, 0)).mat(lamblack)
+upe = (for x in [-2.42, -1.21, 0, 1.21, 2.42]: box(0.038, 2.45, 0.003, round: 1mm).move(x, 1.225, 0.211)).mat(satin)
+shelves = (for y in [0.53, 1.18, 1.83]: (for i in 4: box(1.172, 0.028, 0.41, round: 2mm).move(-1.815 + i * 1.21, y - 0.014, 0))).mat(lamblack)
+topb = box(4.88, 0.032, 0.43, round: 3mm).move(0, 2.464, 0).mat(lamblack)
+basex = box(4.80, 0.09, 0.36).move(0, 0.045, -0.01).mat(satin)
+floorb = (for i in 4: box(1.172, 0.024, 0.41, round: 2mm).move(-1.815 + i * 1.21, 0.102, 0)).mat(lamblack)
+back = box(4.86, 2.36, 0.006).move(0, 1.27, -0.206).mat(lamblack)
+prof = (for y in [0.502, 1.152, 1.802, 2.448]: (for i in 4: box(1.16, 0.010, 0.016, round: 1.5mm).move(-1.815 + i * 1.21, y - 0.005, 0.19))).mat(alu)
+leds = (for y in [0.502, 1.152, 1.802, 2.448]: (for i in 4: box(1.155, 0.004, 0.011).move(-1.815 + i * 1.21, y - 0.012, 0.19))).mat(neon(#19f0ff, glow: 2.2))
+export up, upe, shelves, topb, basex, floorb, back, prof, leds

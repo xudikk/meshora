@@ -1,0 +1,15 @@
+// Aluminium headset stand, 0.27 m, with a padded saddle.
+set name = "headset_stand"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+rub     = rubber(#17171a)
+alu     = metal(#c6c9ce, rough: 0.27)
+rgb     = neon(#2f9dff, glow: 2.2)
+base = lathe([[0, 0.0025], [0.0560, 0.0025], [0.0610, 0.0040], [0.0620, 0.0070], [0.0600, 0.0110], [0.0560, 0.0125], [0.0180, 0.0140], [0.0120, 0.0190], [0, 0.0190]], seg: 48).mat(powder)
+pad  = lathe([[0.046, 0], [0.056, 0], [0.056, 0.003], [0.046, 0.003], [0.046, 0]], seg: 40).mat(rub)
+ringg = tube(0.0590, 0.0010, 0.0020, seg: 48).move(0, 0.0121, 0).mat(rgb)
+pole = cylinder(0.0080, 0.242, seg: 24).move(0, 0.137, 0).mat(alu) + lathe([[0, 0], [0.0115, 0], [0.0115, 0.010], [0.0095, 0.014], [0, 0.014]], seg: 24).move(0, 0.0165, 0).mat(powder) + lathe([[0, 0], [0.0095, 0], [0.0115, 0.004], [0.0115, 0.014], [0, 0.014]], seg: 24).move(0, 0.2420, 0).mat(powder)
+arc1(r, t, w) = loft(for i in 13: (for p in rect(t, w, round: t * 0.45): [(r + p[0]) * sin(-62 + i * 10.33), 0.2080 + (r + p[0]) * cos(-62 + i * 10.33), p[1]]))
+cradle = arc1(0.0540, 0.0060, 0.040).mat(powder)
+soft  = arc1(0.0590, 0.0055, 0.037).mat(rub)
+export base, pad, ringg, pole, cradle, soft

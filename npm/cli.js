@@ -2,18 +2,27 @@
 'use strict';
 // meshora build <file|-> [-o out.glb] [--preview out.png] [--view iso] [--json]
 // meshora docs [--short]
+// meshora library [name]
 // meshora mcp          (MCP server on stdio: tools `meshora` and `meshora_docs`)
 const fs = require('fs');
 const path = require('path');
-const { build, reference, cheatsheet, downloadTextures, textureDirs } = require('./index.js');
+const { build, reference, cheatsheet, downloadTextures, textureDirs, library } = require('./index.js');
 
 function usage() {
-  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--svg out.svg] [--step out.step] [--stl out.stl] [--3mf out.3mf] [--json]\n  meshora docs [--short]\n  meshora textures [download]   photo texture library (CC0 scans)\n  meshora mcp');
+  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--svg out.svg] [--step out.step] [--stl out.stl] [--3mf out.3mf] [--web] [--phone] [--ktx2] [--lod N] [--json]\n    --phone: near, mid and far copies in one go (out.glb, out.mid.glb, out.far.glb); --ktx2: textures stay compressed in graphics memory\n  meshora library [name] [-o file.meshora]   ready models: list, or the script of one\n  meshora docs [--short]\n  meshora textures [download]   photo texture library (CC0 scans)\n  meshora mcp');
   process.exit(2);
 }
 
 function readScript(p) {
   return p === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(p, 'utf8');
+}
+
+function saveLods(out, r) {
+  return r.lods.map((l) => {
+    const p = out.replace(/\.glb$/, '') + '.' + l.name + '.glb';
+    fs.writeFileSync(p, l.glb);
+    return p;
+  });
 }
 
 function mcp() {
@@ -26,21 +35,26 @@ function mcp() {
         save: { type: 'string', description: 'path of the .glb to write; omit to only preview' },
         view: { type: 'string', enum: ['iso', 'front', 'side', 'back', 'top', 'grid'], description: 'camera, default iso' },
         image: { type: 'boolean', description: 'return the PNG preview, default true' },
+        profile: { type: 'string', enum: ['full', 'web', 'phone', 'phone-web'], description: 'web: smaller file for three.js (needs MeshoptDecoder); phone: also saves name.mid.glb and name.far.glb, few draw calls (phone-web: the same for three.js); full: any viewer (default)' },
+        ktx2: { type: 'boolean', description: 'KTX2 textures: 3 to 8 times less graphics memory (three.js needs KTX2Loader)' },
+        lods: { type: 'integer', minimum: 0, maximum: 3, description: 'also save this many lower-detail copies' },
       }, required: ['script'] },
     },
     { name: 'meshora_docs', description: 'Full Meshora reference: every shape, method, material option and modeling tips.', inputSchema: { type: 'object', properties: {} } },
+    { name: 'meshora_library', description: 'Ready scripts (furniture, cars, trees, buildings, street, shop, electronics): without a name lists them, with a name returns that script to build as it is or to change. Look here before modeling a common object from nothing.', inputSchema: { type: 'object', properties: { name: { type: 'string' } } } },
   ];
   const send = (m) => process.stdout.write(JSON.stringify(m) + '\n');
   const text = (t, isError) => ({ content: [{ type: 'text', text: t }], isError });
   const call = (name, a = {}) => {
     if (name === 'meshora_docs') return text(reference(), false);
+    if (name === 'meshora_library') { const s = library(a.name); return s ? text(s, false) : text(`no ready model '${a.name}'; call without a name for the list`, true); }
     if (name !== 'meshora') return text('unknown tool ' + name, true);
-    const r = build(a.script || '', { preview: a.image !== false, view: a.view || 'iso' });
+    const r = build(a.script || '', { preview: a.image !== false, view: a.view || 'iso', profile: a.profile, ktx2: a.ktx2, lods: a.lods });
     if (!r.ok) return text(r.report, true);
     let report = r.report;
     if (a.save) {
       const p = a.save.endsWith('.glb') ? a.save : a.save + '.glb';
-      try { fs.writeFileSync(p, r.glb); report += 'saved ' + path.resolve(p) + '\n'; }
+      try { fs.writeFileSync(p, r.glb); saveLods(p, r); report += 'saved ' + path.resolve(p) + '\n'; }
       catch (e) { return text(report + 'error: cannot write ' + p + ': ' + e.message, true); }
     }
     const content = [{ type: 'text', text: report }];
@@ -81,9 +95,16 @@ else if (cmd === 'textures') {
     console.log(found ? 'photo texture library: ' + found : 'no photo texture library found (procedural patterns are used); get it with: npx meshora textures download');
   }
 }
+else if (cmd === 'library') {
+  const o = args.indexOf('-o');
+  const name = args[1] && !args[1].startsWith('-') ? args[1] : undefined;
+  const s = library(name);
+  if (!s) { console.error(`error: no ready model '${name}'; "meshora library" lists them`); process.exit(1); }
+  if (name && o > 0 && args[o + 1]) { fs.writeFileSync(args[o + 1], s); console.log('wrote ' + args[o + 1]); } else process.stdout.write(s);
+}
 else if (cmd === 'docs') console.log(args.includes('--short') ? cheatsheet() : reference());
 else if (cmd === 'build' || cmd === 'check') {
-  let input, out, preview, svg, step, stl, tmf, view = 'iso', json = false;
+  let input, out, preview, svg, step, stl, tmf, view = 'iso', json = false, web = false, phone = false, ktx2, lods;
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
     if (a === '-o' || a === '--out') out = args[++i];
@@ -95,15 +116,21 @@ else if (cmd === 'build' || cmd === 'check') {
     else if (a === '--3mf') tmf = args[++i];
     else if (a === '--png') preview = args[++i];
     else if (a === '--json') json = true;
+    else if (a === '--web') web = true;
+    else if (a === '--phone') phone = true;
+    else if (a === '--ktx2') ktx2 = true;
+    else if (a === '--lod') lods = Number(args[++i]);
     else if (a === '-' || !a.startsWith('-')) input = a;
     else usage();
   }
   if (!input) usage();
-  const r = build(readScript(input), { preview: !!preview, view, svg: !!svg, step: !!step, stl: !!stl, '3mf': !!tmf });
+  const r = build(readScript(input), { preview: !!preview, view, svg: !!svg, step: !!step, stl: !!stl, '3mf': !!tmf, ktx2, lods, profile: phone ? (web ? 'phone-web' : 'phone') : web ? 'web' : undefined });
   if (!r.ok) { console.log(json ? JSON.stringify(r.info) : r.report.trimEnd()); process.exit(1); }
+  let copies = [];
   if (cmd === 'build') {
     out = out || (input === '-' ? 'model.glb' : input.replace(/\.[^./]+$/, '') + '.glb');
     fs.writeFileSync(out, r.glb);
+    copies = saveLods(out, r);
     r.info.glb = out;
     if (preview) { fs.writeFileSync(preview, r.png); r.info.preview = preview; }
     if (svg) { fs.writeFileSync(svg, r.svg); r.info.svg = svg; }
@@ -112,5 +139,5 @@ else if (cmd === 'build' || cmd === 'check') {
     if (tmf) { fs.writeFileSync(tmf, r['3mf']); r.info['3mf'] = tmf; }
   }
   if (json) console.log(JSON.stringify(r.info));
-  else { process.stdout.write(r.report); if (cmd === 'build') console.log(['wrote ' + out].concat([preview, svg, step, stl, tmf].filter(Boolean).map((p) => 'wrote ' + p)).join('\n')); }
+  else { process.stdout.write(r.report); if (cmd === 'build') console.log(['wrote ' + out].concat([...copies, preview, svg, step, stl, tmf].filter(Boolean).map((p) => 'wrote ' + p)).join('\n')); }
 } else usage();

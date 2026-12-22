@@ -1,0 +1,21 @@
+// Glass partition, 2.5 x 1.5 m: steel posts on floor plates, clamped pane, light under the top rail.
+set name = "glass_partition"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+steelm  = metal(#8d9096, rough: 0.38)
+alu     = metal(#c6c9ce, rough: 0.27)
+rgb     = neon(#2f9dff, glow: 2.2)
+// button-head socket screw, axis Y, head up at y 0
+scr(r) = lathe([[0, r * -0.05], [r, r * -0.05], [r, 0], [r * 0.96, r * 0.24], [r * 0.7, r * 0.52], [r * 0.46, r * 0.55], [r * 0.42, r * 0.1], [0, r * 0.1]], seg: 14)
+// square steel tube from a to b along X, Y or Z with softened edges
+tubex(l, s) = box(l, s, s, round: 2mm)
+tubey(l, s) = box(s, l, s, round: 2mm)
+paneg = glass(#cfe2ea, opacity: 0.14)
+edgeg = glass(#4aa890, opacity: 0.6)
+post = tubey(1.500, 0.045).move(1.225, 0.750, 0).mat(powder).mirror(x) + (box(0.110, 0.008, 0.110, round: 2mm).move(1.205, 0.004, 0)).mat(powder).mirror(x) + (for a in [-0.038, 0.038]: scr(0.0055).move(1.170, 0.008, a)).mat(steelm).mirror(x)
+rail = tubex(2.495, 0.045).move(0, 1.4775, 0).mat(powder) + tubex(2.405, 0.030).move(0, 0.055, 0).mat(powder)
+pane = box(2.390, 1.375, 0.010).move(0, 0.7600, 0).mat(paneg)
+edge = (box(0.0015, 1.375, 0.0102).move(1.1955, 0.7600, 0)).mat(edgeg).mirror(x)
+clmp = (for y in [0.35, 1.15]: (box(0.040, 0.050, 0.030, round: 3mm).move(1.188, y, 0).mat(alu) + scr(0.005).rotate(90, 0, 0).move(1.180, y, 0.015).mat(steelm))).mirror(x)
+lite = box(2.390, 0.012, 0.014).move(0, 1.4500, 0.016).mat(rgb)
+export post, rail, pane, edge, clmp, lite

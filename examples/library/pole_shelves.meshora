@@ -1,0 +1,27 @@
+// Pole shelves, 3.30 x 3.60 x 0.85 m: thick black boards between chrome floor-to-ceiling poles, warm light under each board.
+set name = "pole_shelves"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+steelb  = metal(#26272b, rough: 0.45)
+steelm  = metal(#8d9096, rough: 0.38)
+alu     = metal(#c6c9ce, rough: 0.27)
+chromy  = chrome()
+lamblack = plastic(#1d1e22, photo: "plastic", rough: 0.5, size: 0.5)
+// button-head socket screw, axis Y, head up at y 0
+scr(r) = lathe([[0, r * -0.05], [r, r * -0.05], [r, 0], [r * 0.96, r * 0.24], [r * 0.7, r * 0.52], [r * 0.46, r * 0.55], [r * 0.42, r * 0.1], [0, r * 0.1]], seg: 14)
+poles = cylinder(0.016, 3.6, seg: 24).move(1.615, 1.8, 0.39).mat(chromy).mirror(x) + cylinder(0.016, 3.6, seg: 24).move(0, 1.8, 0.39).mat(chromy)
+flange(y, s) = lathe([[0, 0], [0.042, 0], [0.042, 0.005], [0.024, 0.010], [0.021, 0.034], [0.0165, 0.036], [0, 0.036]], seg: 28)
+fl = (for x in [-1.615, 0, 1.615]: flange(0, 1).move(x, 0, 0.39) + flange(0, 1).rotate(180, 0, 0).move(x, 3.6, 0.39)).mat(alu)
+flscr = (for x in [-1.615, 0, 1.615]: scr(0.0045).move(x + 0.032, 0.006, 0.39) + scr(0.0045).move(x - 0.016, 0.006, 0.4177) + scr(0.0045).move(x - 0.016, 0.006, 0.3623)).mat(steelm)
+tops = [0.59, 1.39, 2.19, 2.99]
+boards = (for y in tops: box(3.30, 0.036, 0.84, round: 4mm).move(0, y - 0.018, 0)).mat(lamblack)
+collar(y) = lathe([[0, 0], [0.026, 0], [0.028, 0.003], [0.028, 0.015], [0.026, 0.018], [0, 0.018]], seg: 24).move(0, y, 0.39)
+collars = (for y in tops: (for x in [-1.615, 0, 1.615]: collar(y).move(x, 0, 0) + collar(y - 0.054).move(x, 0, 0))).mat(alu)
+grub = (for y in tops: (for x in [-1.615, 0, 1.615]: cylinder(0.0035, 0.004).rotate(90, 0, 0).move(x, y + 0.009, 0.4185))).mat(steelb)
+brk = extrude([[0, 0], [0.62, 0], [0.62, -0.012], [0.05, -0.15], [0, -0.17]], 0.010, round: 1.5mm) - extrude([[0.045, -0.025], [0.40, -0.025], [0.045, -0.115]], 0.05)
+brackets = (for y in tops: (for x in [-1.2, 0, 1.2]: brk.rotate(0, -90, 0).move(x, y - 0.036, -0.415))).mat(powder)
+walls = (for x in [-1.2, 0, 1.2]: box(0.038, 2.70, 0.014, round: 2mm).move(x, 1.72, -0.418)).mat(powder)
+channel = (for y in tops: box(3.10, 0.012, 0.022, round: 2mm).move(0, y - 0.041, 0.30)).mat(alu)
+leds = (for y in tops: box(3.08, 0.004, 0.015).move(0, y - 0.048, 0.30)).mat(neon(#ffe9c4, glow: 2.4))
+export poles, fl, flscr, boards, collars, grub, brackets, walls, channel, leds

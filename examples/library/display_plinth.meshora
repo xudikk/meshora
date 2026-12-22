@@ -1,0 +1,15 @@
+// Display plinth, 0.42 x 0.90 x 0.42 m: white lacquered panels with shadow gaps, light line under the top plate.
+set name = "display_plinth"
+set compact = low
+satin   = plastic(#101114, rough: 0.36)
+matteb  = plastic(#1b1c20, rough: 0.68)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+rgb     = neon(#2f9dff, glow: 2.2)
+lac = plastic(#e9eaec, photo: "plastic", rough: 0.22, size: 0.6)
+kick = box(0.360, 0.050, 0.360).move(0, 0.025, 0).mat(matteb)
+bodyp = (for a in [0, 90, 180, 270]: box(0.4120, 0.826, 0.018, round: 1.5mm).move(0, 0.455, 0.2005).rotate(0, a, 0)).mat(lac)
+core1 = box(0.396, 0.820, 0.396).move(0, 0.455, 0).mat(satin)
+glow1 = box(0.4000, 0.0080, 0.4000).move(0, 0.8740, 0).mat(rgb)
+topp  = box(0.4200, 0.0220, 0.4200, round: 3mm).move(0, 0.8890, 0).mat(lac)
+inlay = box(0.360, 0.0012, 0.360, round: 0.4mm).move(0, 0.9001, 0).mat(glossb)
+export kick, bodyp, core1, glow1, topp, inlay

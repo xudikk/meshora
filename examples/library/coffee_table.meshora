@@ -1,0 +1,18 @@
+// Low table, 1.0 x 0.7 x 0.32 m: white rounded top, open steel frame, smoked glass shelf, magazines and a cup.
+set name = "coffee_table"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+satin   = plastic(#101114, rough: 0.36)
+rub     = rubber(#17171a)
+smoke   = glass(#20262c, opacity: 0.45)
+lamwhite = plastic(#eeeeec, photo: "plastic", rough: 0.4, size: 0.5)
+tubez(l, s) = box(s, s, l, round: 2mm)
+top = extrude(rect(1.0, 0.70, round: 9cm), 0.026, round: 5mm).rotate(90, 0, 0).move(0, 0.307, 0).mat(lamwhite)
+sub = extrude(rect(0.86, 0.56, round: 5cm), 0.010, round: 2mm).rotate(90, 0, 0).move(0, 0.289, 0).mat(powder)
+frame = sweep(rect(0.020, 0.020, round: 3mm), [[-0.40, 0.284, 0.25], [-0.40, 0.012, 0.25], [0.40, 0.012, 0.25], [0.40, 0.284, 0.25]]).mat(powder).mirror(z)
+cross = tubez(0.48, 0.018).move(0.40, 0.012, 0).mat(powder).mirror(x) + tubez(0.48, 0.016).move(0.40, 0.115, 0).mat(powder).mirror(x)
+shelf = box(0.78, 0.008, 0.47, round: 2mm).move(0, 0.127, 0).mat(smoke)
+pads = cylinder(0.012, 0.004).move(0.36, 0.0, 0.25).mat(rub).mirror(x).mirror(z)
+mag  = (box(0.21, 0.006, 0.28, round: 1.5mm).rotate(0, 14, 0).move(-0.24, 0.323, 0.04).mat(plastic(#7a1660, rough: 0.25)) + box(0.21, 0.005, 0.28, round: 1.5mm).rotate(0, 27, 0).move(-0.235, 0.3285, 0.045).mat(plastic(#14233f, rough: 0.25)))
+cup  = lathe([[0, 0], [0.026, 0], [0.030, 0.004], [0.038, 0.085], [0.040, 0.092], [0.0375, 0.092], [0.034, 0.080], [0.027, 0.008], [0, 0.008]], seg: 28).move(0.30, 0.320, -0.12).mat(satin) + torus(0.022, 0.0045, seg: 16).rotate(90, 0, 0).move(0.352, 0.368, -0.12).mat(satin)
+export top, sub, frame, cross, shelf, pads, mag, cup

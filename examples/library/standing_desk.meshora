@@ -1,0 +1,48 @@
+// Height-adjustable desk, 1.60 x 0.70 m, top at 0.76 m: steel frame, cable basket, power strip, cup hook. Front +Z.
+set name = "standing_desk"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+satin   = plastic(#101114, rough: 0.36)
+matteb  = plastic(#1b1c20, rough: 0.68)
+rub     = rubber(#17171a)
+steelm  = metal(#8d9096, rough: 0.38)
+alu     = metal(#c6c9ce, rough: 0.27)
+carb    = plastic(#2b2c30, photo: "plastic", rough: 0.34, size: 0.06)
+rgb     = neon(#2f9dff, glow: 2.2)
+ledw    = neon(#f4f1ff, glow: 2)
+// button-head socket screw, axis Y, head up at y 0
+scr(r) = lathe([[0, r * -0.05], [r, r * -0.05], [r, 0], [r * 0.96, r * 0.24], [r * 0.7, r * 0.52], [r * 0.46, r * 0.55], [r * 0.42, r * 0.1], [0, r * 0.1]], seg: 14)
+// square steel tube from a to b along X, Y or Z with softened edges
+tubex(l, s) = box(l, s, s, round: 2mm)
+footpad(r, h) = lathe([[0, 0], [r, 0], [r, h * 0.35], [r * 0.8, h * 0.5], [r * 0.3, h * 0.55], [r * 0.3, h], [0, h]], seg: 18)
+line = spline([[-0.8, 0.31], [-0.795, 0.345], [-0.76, 0.35], [-0.5, 0.35], [-0.36, 0.335], [0, 0.305], [0.36, 0.335], [0.5, 0.35], [0.76, 0.35], [0.795, 0.345], [0.8, 0.31]], 5)
+outline = line + [[0.8, -0.32], [0.79, -0.345], [0.77, -0.35], [-0.77, -0.35], [-0.79, -0.345], [-0.8, -0.32]]
+grom(x) = cylinder(0.031, 0.1).move(x, 0.75, -0.27)
+top   = extrude(for p in outline: [p[0], -p[1]], 0.024, round: 3mm).rotate(-90, 0, 0).move(0, 0.747, 0).mat(carb) - grom(-0.55) - grom(0.55)
+under = extrude(for p in outline: [p[0] * 0.985, -p[1] * 0.965], 0.004).rotate(-90, 0, 0).move(0, 0.7335, 0).mat(powder) - grom(-0.55) - grom(0.55)
+grommet = (tube(0.034, 0.006, 0.006).move(0, 0.7605, 0) + cylinder(0.0285, 0.004, round: 1mm).move(0, 0.759, 0) + box(0.022, 0.006, 0.012, round: 1mm).move(0, 0.7585, -0.024)).move(-0.55, 0, -0.27).mat(satin).mirror(x)
+glowline = sweep(rect(0.004, 0.0045), for i in range(3, len(line) - 3): [line[i][0], 0.7345, line[i][1] + 0.0008]).mat(rgb)
+channel  = sweep(rect(0.010, 0.010, round: 1mm), for i in range(2, len(line) - 2): [line[i][0], 0.7295, line[i][1] - 0.004]).mat(alu)
+// steel frame: two rails, end plates, motor box
+rails = tubex(1.18, 0.035).move(0, 0.7135, 0.10).mat(powder).mirror(z)
+ends  = box(0.05, 0.03, 0.52, round: 3mm).move(0.6, 0.716, 0).mat(powder).mirror(x)
+endbolts = (for z in [-0.23, -0.12, 0.12, 0.23]: scr(0.006).rotate(180, 0, 0).move(0.6, 0.701, z)).mat(steelm).mirror(x)
+motor = box(0.07, 0.10, 0.10, round: 8mm).move(0.55, 0.655, 0).mat(satin).mirror(x)
+// three-stage legs
+leg3 = box(0.055, 0.34, 0.085, round: 6mm).move(0, 0.205, 0).mat(powder) + box(0.047, 0.24, 0.077, round: 5mm).move(0, 0.49, 0).mat(steelm) + box(0.040, 0.14, 0.069, round: 5mm).move(0, 0.65, 0).mat(powder) + box(0.059, 0.012, 0.089, round: 3mm).move(0, 0.374, 0).mat(satin) + box(0.051, 0.010, 0.081, round: 3mm).move(0, 0.608, 0).mat(satin)
+footline = [[-0.33, 0], [0.33, 0], [0.33, 0.012], [0.30, 0.022], [0.09, 0.036], [-0.09, 0.036], [-0.30, 0.022], [-0.33, 0.012]]
+foot = extrude(footline, 0.075, round: 3mm).rotate(0, 90, 0).move(0, 0.012, 0).mat(powder)
+caps = box(0.078, 0.016, 0.012, round: 3mm).move(0, 0.020, 0.331).mat(rub).mirror(z)
+pads = footpad(0.02, 0.014).move(0, 0, 0.27).mat(rub).mirror(z)
+footbolts = (for z in [-0.075, 0.075]: scr(0.007).move(0, 0.0475, z)).mat(steelm)
+legs = (leg3 + foot + caps + pads + footbolts).move(0.6, 0, 0).mirror(x)
+beam1 = box(1.16, 0.075, 0.022, round: 3mm).move(0, 0.60, -0.03).mat(powder)
+// wire cable basket under the back edge, with a power strip and cables
+basket = (for i in 0..23: sweep(circle(0.0016, seg: 6), [[-0.44 + i * 0.04, 0.728, -0.29], [-0.44 + i * 0.04, 0.655, -0.285], [-0.44 + i * 0.04, 0.645, -0.275], [-0.44 + i * 0.04, 0.645, -0.185], [-0.44 + i * 0.04, 0.655, -0.175], [-0.44 + i * 0.04, 0.69, -0.17]])) + (for p in [[0.69, -0.287], [0.6435, -0.26], [0.6435, -0.20], [0.69, -0.17]]: rod([-0.45, p[0], p[1]], [0.45, p[0], p[1]], 0.002))
+basket = basket.mat(powder)
+strip = box(0.36, 0.036, 0.05, round: 4mm).move(0.1, 0.665, -0.23).mat(satin) + (for i in 5: cylinder(0.016, 0.003).move(-0.03 + i * 0.062, 0.6835, -0.23)).mat(matteb)
+cable = (sweep(circle(0.0035, seg: 8), spline([[-0.08, 0.672, -0.23], [-0.2, 0.668, -0.22], [-0.34, 0.66, -0.24], [-0.46, 0.64, -0.24], [-0.55, 0.52, -0.09], [-0.565, 0.30, -0.055], [-0.57, 0.07, -0.06], [-0.60, 0.008, -0.16], [-0.66, 0.005, -0.33]], 5)) + sweep(circle(0.003, seg: 8), spline([[0.55, 0.755, -0.27], [0.545, 0.70, -0.265], [0.40, 0.66, -0.25], [0.29, 0.672, -0.23]], 6))).mat(rub)
+// keypad, headset hook and cup holder
+keypad = box(0.115, 0.022, 0.05, round: 4mm).move(0.45, 0.721, 0.315).mat(satin) + box(0.030, 0.012, 0.001).move(0.42, 0.721, 0.3405).mat(ledw) + (for i in 4: cylinder(0.0042, 0.002).rotate(90, 0, 0).move(0.449 + i * 0.0135, 0.721, 0.3405)).mat(steelm)
+hook = sweep(rect(0.022, 0.005, round: 1.5mm), spline([[0.735, 0.728, 0.22], [0.735, 0.68, 0.22], [0.75, 0.655, 0.22], [0.79, 0.65, 0.22], [0.812, 0.662, 0.22], [0.816, 0.69, 0.22]], 5)).mat(powder) + sweep(rect(0.024, 0.004, round: 1mm), spline([[0.745, 0.664, 0.22], [0.765, 0.657, 0.22], [0.79, 0.655, 0.22], [0.806, 0.666, 0.22]], 5)).mat(rub)
+export top, under, grommet, glowline, channel, rails, ends, endbolts, motor, legs, beam1, basket, strip, cable, keypad, hook

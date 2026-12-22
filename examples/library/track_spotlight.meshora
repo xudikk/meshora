@@ -1,0 +1,18 @@
+// Track spotlight: adapter in the rail (y 0), yoke, finned barrel tilted 35 degrees to +Z.
+set name = "track_spotlight"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+steelb  = metal(#26272b, rough: 0.45)
+steelm  = metal(#8d9096, rough: 0.38)
+chromy  = chrome()
+ledw    = neon(#f4f1ff, glow: 2)
+// button-head socket screw, axis Y, head up at y 0
+scr(r) = lathe([[0, r * -0.05], [r, r * -0.05], [r, 0], [r * 0.96, r * 0.24], [r * 0.7, r * 0.52], [r * 0.46, r * 0.55], [r * 0.42, r * 0.1], [0, r * 0.1]], seg: 14)
+adp  = box(0.030, 0.026, 0.110, round: 3mm).move(0, -0.013, 0).mat(powder) + cylinder(0.0070, 0.045, seg: 16).move(0, -0.046, 0).mat(powder)
+yoke = sweep(rect(0.020, 0.0035, round: 1mm), spline([[-0.0400, -0.135, 0], [-0.0410, -0.085, 0], [-0.0330, -0.070, 0], [0, -0.0680, 0], [0.0330, -0.070, 0], [0.0410, -0.085, 0], [0.0400, -0.135, 0]], 4)).mat(powder) + (scr(0.0055).rotate(0, 0, -90).move(0.0418, -0.128, 0) + cylinder(0.004, 0.020, seg: 12).rotate(0, 0, 90).move(0.032, -0.128, 0)).mat(steelm).mirror(x)
+bar  = lathe([[0, -0.052], [0.0240, -0.052], [0.0280, -0.048], [0.0280, 0.004], [0.0370, 0.012], [0.0370, 0.080], [0.0390, 0.082], [0.0390, 0.092], [0.0345, 0.092], [0.0320, 0.070], [0, 0.066]], seg: 36).mat(powder)
+fin1 = (for i in 6: lathe([[0.020, 0], [0.0340, 0], [0.0340, 0.0022], [0.020, 0.0022], [0.020, 0]], seg: 32).move(0, -0.046 + i * 0.0080, 0)).mat(steelb)
+refl = lathe([[0.0100, 0.0640], [0.0220, 0.0720], [0.0335, 0.0910]], seg: 32).mat(chromy)
+lamp = lathe([[0, 0.0665], [0.0220, 0.0665], [0.0220, 0.0705], [0.0180, 0.0735], [0, 0.0745]], seg: 28).mat(ledw)
+head = (bar + fin1 + refl + lamp).rotate(145, 0, 0).move(0, -0.128, 0)
+export adp, yoke, head

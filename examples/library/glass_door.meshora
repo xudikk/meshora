@@ -1,0 +1,15 @@
+// Glass door leaf, 0.80 x 2.60 m, with a pull bar and push plates. Thickness along X.
+set name = "glass_door"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+whitep  = plastic(#e6e7ea, rough: 0.42)
+rub     = rubber(#17171a)
+alu     = metal(#c6c9ce, rough: 0.27)
+fr = (box(0.050, 2.600, 0.055, round: 3mm).move(0, 0, 0.3725)).mat(powder).mirror(z) + (box(0.050, 0.075, 0.690, round: 3mm).move(0, 1.2625, 0) + box(0.050, 0.190, 0.690, round: 3mm).move(0, -1.205, 0)).mat(powder)
+seal = (box(0.018, 2.300, 0.008).move(0, 0.05, 0.3420)).mat(rub).mirror(z)
+pane = box(0.012, 2.340, 0.692).move(0, 0.057, 0).mat(glass(#b9cdd6, opacity: 0.18))
+bar  = (cylinder(0.016, 1.100, round: 3mm, seg: 20).move(0.075, 0, -0.285) + (for y in [-0.42, 0.42]: cylinder(0.009, 0.072, seg: 14).rotate(0, 0, 90).move(0.039, y, -0.285))).mat(alu).mirror(x)
+lock = box(0.056, 0.110, 0.034, round: 3mm).move(0, -1.050, -0.372).mat(alu)
+plat = extrude(rect(0.120, 0.050, round: 6mm), 0.0015).rotate(0, 90, 0).move(0.0068, 0.35, 0.05).mat(whitep).mirror(x) + (text("PUSH", size: 0.022, depth: 0.4mm).rotate(0, 90, 0).move(0.0078, 0.35, 0.05).mat(glossb) + text("PUSH", size: 0.022, depth: 0.4mm).rotate(0, -90, 0).move(-0.0078, 0.35, 0.05).mat(glossb))
+export fr, seal, pane, bar, lock, plat

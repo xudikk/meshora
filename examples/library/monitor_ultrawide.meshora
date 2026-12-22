@@ -1,0 +1,37 @@
+// 34" ultrawide on a 1.5 m curve. Front +Z.
+set name = "monitor_ultrawide"
+set compact = low
+powder  = plastic(#17181b, rough: 0.55)
+satin   = plastic(#101114, rough: 0.36)
+matteb  = plastic(#1b1c20, rough: 0.68)
+glossb  = plastic(#0b0b0d, rough: 0.14)
+rub     = rubber(#17171a)
+rgb     = neon(#2f9dff, glow: 2.2)
+ledw    = neon(#f4f1ff, glow: 2)
+sw = 0.7938
+sh = 0.3402
+y0 = 0.140
+cy = y0 + sh / 2
+RR = 1.5
+bx(s, z) = (RR - z) * sin(s / RR * 57.2958)
+bz(s, z) = RR - (RR - z) * cos(s / RR * 57.2958)
+xs = range(-1, 1.001, 0.1)
+arcp(k, z) = for t in xs: [bx(t * k, z), bz(t * k, z)]
+rev(l) = for i in range(len(l) - 1, -1, -1): l[i]
+wall(k, za, zb, h, y) = extrude(for p in arcp(k, za) + rev(arcp(k, zb)): [p[0], -p[1]], h).rotate(-90, 0, 0).move(0, y, 0)
+frame = wall(sw / 2 + 0.003, 0.0035, -0.009, sh + 0.020, cy - 0.006).mat(satin)
+lip   = (wall(sw / 2 + 0.003, 0.0052, 0.0030, 0.015, y0 - 0.0080) + wall(sw / 2 + 0.003, 0.0052, 0.0030, 0.0032, y0 + sh + 0.0018)).mat(satin)
+endc  = box(0.003, sh + 0.018, 0.013, round: 1mm).rotate(0, 0, 0).rotate(0, -15.2, 0).move(bx(sw / 2 + 0.0035, -0.002), cy - 0.006, bz(sw / 2 + 0.0035, -0.002)).mat(satin).mirror(x)
+dep(h, t) = 0.0135 + 0.044 * sqrt(max(1 - min(h * h / 0.02823, 1), 0)) * sqrt(max(1 - t * t, 0))
+slice(h) = (for t in xs: [bx(t * (sw / 2 - 0.012), -0.0085), cy - 0.006 + h, bz(t * (sw / 2 - 0.012), -0.0085)]) + (for t in rev(xs): [bx(t * (sw / 2 - 0.012), -dep(h, t)), cy - 0.006 + h, bz(t * (sw / 2 - 0.012), -dep(h, t))])
+back  = loft(for h in [-0.168, -0.160, -0.145, -0.12, -0.08, -0.04, 0, 0.04, 0.08, 0.12, 0.145, 0.160, 0.168]: slice(h)).mat(matteb)
+bar   = (for t in range(-0.26, 0.261, 0.0065): box(0.0067, 0.0035, 0.002).rotate(0, t / RR * -57.3, 0).move(bx(t, -dep(-0.086, t / 0.385)), cy - 0.092, bz(t, -dep(-0.086, t / 0.385)))).mat(rgb)
+vents = (for t in range(-0.20, 0.201, 0.010): box(0.0040, 0.030, 0.003, round: 0.8mm).rotate(0, t / RR * -57.3, 0).move(bx(t, -dep(0.104, t / 0.385)), cy + 0.098, bz(t, -dep(0.104, t / 0.385)))).mat(glossb)
+hub   = blend(cylinder(0.050, 0.016, seg: 36).rotate(90, 0, 0).move(0, cy, -0.060), box(0.064, 0.10, 0.030, round: 8mm).move(0, cy - 0.01, -0.080), r: 8mm).mat(powder)
+spine = loft([(for p in rect(0.080, 0.036, round: 9mm): [p[0], 0.012, p[1] - 0.105]), (for p in rect(0.062, 0.032, round: 8mm): [p[0], 0.15, p[1] - 0.100]), (for p in rect(0.056, 0.028, round: 8mm): [p[0], cy + 0.045, p[1] - 0.094])]).mat(powder)
+clip1 = box(0.034, 0.012, 0.022, round: 3mm).move(0, 0.10, -0.128).mat(satin)
+legp  = spline([[0, -0.030], [0.030, -0.015], [0.13, 0.085], [0.235, 0.175], [0.243, 0.190], [0.230, 0.194], [0.12, 0.125], [0.030, 0.045], [0, 0.034]], 5)
+leg   = extrude(for p in legp: [p[0], -p[1]], 0.012, round: 3mm).rotate(-90, 0, 0).move(0, 0.0085, -0.105).mat(powder).mirror(x)
+pads  = (cylinder(0.007, 0.004).move(0.222, 0.002, 0.075)).mat(rub).mirror(x) + cylinder(0.007, 0.004).move(0, 0.002, -0.118).mat(rub)
+joy   = cylinder(0.0012, 0.0012, seg: 10).rotate(90, 0, 0).move(bx(0.36, 0.0054), y0 - 0.008, bz(0.36, 0.0054)).mat(ledw)
+export frame, lip, endc, back, bar, vents, hub, spine, clip1, leg, pads, joy
