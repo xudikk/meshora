@@ -79,7 +79,7 @@ and error messages that point to the line and suggest the fix (`unknown method '
   Khronos glTF validator with 0 errors.
 - **Compact geometry:** each part is simplified on its own before export: flat areas keep a few
   large triangles, curves keep what they need (at most about 0.8 mm of change on a 30 cm part).
-  The gaming chair drops from 33,630 to 10,319 triangles and looks the same.
+  The gaming chair example drops from 42,549 to 16,108 triangles.
 - **Separate, named parts:** every named shape, mirror side and array copy is its own mesh
   (`arm_l`, `arm_r`, `caster_1` ...) under a group node, ready to pick and edit in Godot or
   Blender. Exact copies are stored once and placed by their node, so five casters cost one.
@@ -108,44 +108,41 @@ and error messages that point to the line and suggest the fix (`unknown method '
 Phone columns: `--phone --web --ktx2`, file size and draw calls. All 59 ready models together:
 11.6 MB and 3,890 draw calls with `--web`; 1.1 MB for the far copies.
 
-### Speed, memory and CAD (0.9)
+### Meshora, Sculta and Blender: speed, memory, size
 
-Measured with `tools/bench.py` on the same 4-core Linux machine (best of 3; first build of a
-model in brackets, before the texture cache has it). CI runs the same script on every push.
+Two tasks, a gaming chair and a spur gear with hub, bore, keyway, set screw and 0.5 mm chamfers.
+Fresh AI agents wrote a script for each tool, two agents per tool and task (12 scripts). The table
+is the average of the two. Each script was built in a new process, best of 3, on the same 4-core
+Linux machine, December 22, 2026: Meshora 0.10.0 (native binary), Sculta 0.4.7 (its npm package),
+Blender 5.3.1 (the `bpy` module). **Bold** is the best in the row.
 
-| | Meshora 0.8 | Meshora 0.9 | Sculta 0.4.7 (npm) |
+| | Meshora 0.10 | Sculta 0.4.7 | Blender 5.3.1 |
 |---|---|---|---|
-| Start-up (`--help`) | 2.4 ms, 10 MB | 2.3 ms, 10 MB | 49 ms, 46 MB |
-| Gaming chair (soft cushions) | 1.15 s (1.4 s), 63 MB | 0.23 s (0.42 s), 44 MB | 0.24 s, 132 MB |
-| Chair triangles / closed parts | 5,328 / 30 | 3,785 / 30 | 2,296 / 20 |
-| Gear with hub, bore, keyway, set screw, 0.5 mm chamfers | 0.30 s (0.66 s), 31 MB | 0.21 s (0.44 s), 39 MB | 0.33 s, 124 MB |
-| Gear triangles / closed | 4,022 / yes | 4,022 / yes | 3,106 / yes |
-| Gear file, full (web) | 414 KB (83 KB) | 414 KB (83 KB) | 106 KB |
-| Bolt, nut and washer | 0.08 s (0.24 s), 15 MB | 0.06 s (0.16 s), 14 MB | |
-| npm, textured gear, first build in a new process | 3.9 s | 1.2 s (0.5 s cached) | |
+| Start-up | **3 ms, 11 MB** | 65 ms, 47 MB | 643 ms, 275 MB |
+| Chair: build time | **0.42 s** (first build 0.69 s) | 0.54 s | 1.04 s |
+| Chair: peak memory | **44 MB** | 159 MB | 296 MB |
+| Chair: triangles | **4,373** | 9,940 | 30,112 |
+| Chair: file | 194 KB, **120 KB** with `--web` | 263 KB | 499 KB |
+| Gear: build time | **0.25 s** (first build 0.54 s) | 0.39 s | 1.29 s |
+| Gear: peak memory | **31 MB** | 130 MB | 309 MB |
+| Gear: triangles | 3,922 | **2,901** | 6,405 |
+| Gear: file | 314 KB, **79 KB** with `--web` | 93 KB | 203 KB |
+| Gear is one closed solid | yes | yes | yes |
+| PBR textures in the file | yes | no | no |
 
-Meshora files carry PBR textures (Sculta's have none), which is most of the full-profile size;
-the web profile is smaller than Sculta's file. Sculta still makes fewer triangles (its chair has
-no soft cushions). Sculta's own figures for its native build (15-26 ms, 6-14 MB) were not
-measured here; its npm package was.
+Where Meshora is behind:
 
-### Same chair: Meshora, Sculta and Blender
+- **First build:** before its textures are cached, Meshora is slower than Sculta on both models.
+- **npm package:** Meshora's WebAssembly build takes 2.04 s for the chair and 0.79 s for the gear,
+  slower than Sculta's npm package (0.54 s and 0.39 s). Use the native binary (cargo or pip) for speed.
+- **Gear:** about a third more triangles than Sculta, and a larger file without `--web`.
+- **Closed parts:** chair parts are not all closed, mostly because hidden faces are removed. In both other
+  tools every chair part is closed.
 
-The gaming chair of the token test below, measured in the files each tool wrote:
-
-| | Sculta | Blender (bpy) | Meshora 0.3 | Meshora 0.4 |
-|---|---|---|---|---|
-| Vertices | 3,180 | 5,533 | 9,119 | 1,967 |
-| Triangles stored | 2,508 | 7,128 | 15,667 | 2,733 |
-| Triangles drawn | 2,508 | 7,128 | 15,667 | 3,797 |
-| Separate parts | 16 | 42 | 9 | 18 |
-| Textures (PBR) | none | none | 9 maps | 9 maps |
-| File, full profile | 105 KB | 219 KB | 507 KB | 190 KB |
-| File, web profile | | | | 96 KB |
-| SVG drawing / STEP | yes / yes | no / no | no / no | yes / yes |
-
-An agent needs about 530 tokens (tool list plus one build) to make its first model, down from
-about 2 250 with the five tools of 0.1.0.
+Not measured: a native Sculta build, the full Blender application with its window, and models drawn
+by hand. The agents' scripts differ in detail, so triangles and file size also reflect what each
+agent chose to model. Scripts, tasks and raw numbers: [`bench/compare-0.10`](https://github.com/xudikk/meshora/tree/main/bench/compare-0.10).
+`tools/bench.py` runs a smaller fixed set in CI on every push.
 
 ![Material presets](https://raw.githubusercontent.com/xudikk/meshora/main/docs/images/materials.png)
 
@@ -153,19 +150,28 @@ about 2 250 with the five tools of 0.1.0.
 
 ## Agent token test
 
-The same gaming chair, built from scratch by a fresh AI agent that learns each tool only from its
-own docs (tokens counted as characters / 4; written code counted 5 times in the cost column,
-because output tokens cost about 5 times more):
+The tokens those 12 agents spent. Each one started fresh, got the same task text, and learned the
+tool only from its own docs (Blender had none, the agent used what it already knew):
 
-| Tool | Docs read | Code written | Tool output | Tries | Tokens | Cost |
-|---|---|---|---|---|---|---|
-| Meshora 0.3 | 731 | 442 | 77 | 1 | about 1,800 | about 3,600 |
-| Meshora 0.2 | 3,394 | 540 | 63 | 1 | about 4,540 | about 6,700 |
-| Blender (bpy) | 0 | 2,069 | 181 | 2 | about 3,340 | about 11,600 |
+| Average of 2 runs | Meshora 0.10 | Sculta 0.4.7 | Blender 5.3.1 |
+|---|---|---|---|
+| Chair: tokens | **6,700** | 15,480 | 8,180 |
+| Chair: code written | **640** | 880 | 1,630 |
+| Chair: tries | 2, 2 | **1, 1** | 1, 2 |
+| Gear: tokens | 7,920 | 11,650 | **7,360** |
+| Gear: code written | **150** | **150** | 920 |
+| Gear: tries | 1, 2 | 1, 2 | 1, 2 |
 
-Each tool was tried once, so chance plays a part. Image views (one 640 px render each) are in the
-totals. 0.4 adds one line to `llms.txt` (about 50 tokens) and builds the same 0.3 script into
-the smaller file above.
+Meshora needed the fewest tokens on the chair. On the gear Blender needed about 7% fewer, because its
+agent reads no docs; Meshora's script there is about six times shorter, and written tokens usually
+cost several times more than read ones. On the chair Meshora needed two tries both times: once the
+self-check found loose legs, once a `beam` size was given as a list.
+
+How it was counted: "tokens" is how much the agent's context grew (docs, code, tool output, images,
+reasoning), minus the same agent that only read the task. "Code written" is characters / 4. Two runs
+per tool is a small sample, and single runs differed by up to about 2,200 tokens. Meshora's short guide
+includes a 7-line chair seat and back as its example, which helps it on the chair. Earlier versions
+of this page counted all tokens as characters / 4, so those numbers cannot be compared with these.
 
 ## Install
 
@@ -175,8 +181,9 @@ pip install meshora        # Python: library + `meshora` command
 npx meshora --help         # Node.js: WebAssembly build, nothing else to install
 ```
 
-Until the first release reaches the registries: `cargo install --git https://github.com/xudikk/meshora`.
-Prebuilt binaries for Linux, macOS and Windows are attached to each GitHub Release.
+Version 0.10.0 is on crates.io, PyPI and npm. The newest code from `main`:
+`cargo install --git https://github.com/xudikk/meshora`. Prebuilt binaries are attached to the
+[GitHub Releases](https://github.com/xudikk/meshora/releases) (0.10.0: Linux and Windows).
 
 ```python
 import meshora

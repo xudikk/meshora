@@ -1,0 +1,11 @@
+set name = "gear"
+set quality = high
+steel = metal(#c4c7ca, rough: 0.35, metal: 1)
+teeth = gear(24, m: 2mm, thick: 12mm).chamfer(0.5mm, edges: [top, bottom])
+hub = cylinder(12mm, 11mm).move(0, 10.5mm, 0)
+// bore cutter flares at both ends = 0.5 mm chamfers
+bore = lathe([[0, -7mm], [6.5mm, -7mm], [5mm, -5.5mm], [5mm, 15.5mm], [6.5mm, 17mm], [0, 17mm]])
+key = box(3mm, 26mm, 6.5mm).move(0, 5mm, -3.25mm)
+screw = cylinder(2mm, 10mm).rotate(0, 0, 90).move(8.5mm, 11mm, 0)
+spur = (union(teeth, hub) - bore - key - screw).mat(steel)
+export spur

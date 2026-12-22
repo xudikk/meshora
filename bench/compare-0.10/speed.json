@@ -1,0 +1,182 @@
+{
+ "meshora": {
+  "startup": {
+   "ms": 3.1,
+   "mb": 11
+  },
+  "chair_1": {
+   "first_ms": 801,
+   "ms": 509,
+   "mb": 45,
+   "kb": 175.2,
+   "stored_tris": 3310,
+   "tris": 4558,
+   "meshes": 17,
+   "images": 6,
+   "web_kb": 103
+  },
+  "chair_2": {
+   "first_ms": 582,
+   "ms": 329,
+   "mb": 43,
+   "kb": 211.9,
+   "stored_tris": 2968,
+   "tris": 4188,
+   "meshes": 15,
+   "images": 9,
+   "web_kb": 136
+  },
+  "gear_1": {
+   "first_ms": 415,
+   "ms": 260,
+   "mb": 24,
+   "kb": 209.6,
+   "stored_tris": 3982,
+   "tris": 3982,
+   "meshes": 1,
+   "images": 3,
+   "web_kb": 80
+  },
+  "gear_2": {
+   "first_ms": 674,
+   "ms": 234,
+   "mb": 37,
+   "kb": 418.9,
+   "stored_tris": 3862,
+   "tris": 3862,
+   "meshes": 1,
+   "images": 3,
+   "web_kb": 78
+  }
+ },
+ "meshora-npm": {
+  "startup": {
+   "ms": 133.3,
+   "mb": 65
+  },
+  "chair_1": {
+   "first_ms": 4916,
+   "ms": 2606,
+   "mb": 230,
+   "kb": 174.5,
+   "stored_tris": 3287,
+   "tris": 4535,
+   "meshes": 17,
+   "images": 6
+  },
+  "chair_2": {
+   "first_ms": 3277,
+   "ms": 1479,
+   "mb": 247,
+   "kb": 211.6,
+   "stored_tris": 2969,
+   "tris": 4185,
+   "meshes": 15,
+   "images": 9
+  },
+  "gear_1": {
+   "first_ms": 1355,
+   "ms": 757,
+   "mb": 216,
+   "kb": 209.6,
+   "stored_tris": 3982,
+   "tris": 3982,
+   "meshes": 1,
+   "images": 3
+  },
+  "gear_2": {
+   "first_ms": 2224,
+   "ms": 826,
+   "mb": 231,
+   "kb": 418.9,
+   "stored_tris": 3862,
+   "tris": 3862,
+   "meshes": 1,
+   "images": 3
+  }
+ },
+ "sculta": {
+  "startup": {
+   "ms": 65.4,
+   "mb": 47
+  },
+  "chair_1": {
+   "ms": 526,
+   "mb": 155,
+   "kb": 250.1,
+   "stored_tris": 9364,
+   "tris": 9364,
+   "meshes": 23,
+   "images": 0
+  },
+  "chair_2": {
+   "ms": 548,
+   "mb": 163,
+   "kb": 275.8,
+   "stored_tris": 10516,
+   "tris": 10516,
+   "meshes": 21,
+   "images": 0
+  },
+  "gear_1": {
+   "ms": 414,
+   "mb": 130,
+   "kb": 93.0,
+   "stored_tris": 2902,
+   "tris": 2902,
+   "meshes": 1,
+   "images": 0
+  },
+  "gear_2": {
+   "ms": 374,
+   "mb": 129,
+   "kb": 93.0,
+   "stored_tris": 2900,
+   "tris": 2900,
+   "meshes": 1,
+   "images": 0
+  }
+ },
+ "blender": {
+  "startup": {
+   "ms": 643.2,
+   "mb": 275
+  },
+  "chair_1": {
+   "ms": 1073,
+   "mb": 296,
+   "kb": 425.1,
+   "stored_tris": 25388,
+   "tris": 25388,
+   "meshes": 67,
+   "images": 0
+  },
+  "chair_2": {
+   "ms": 1004,
+   "mb": 295,
+   "kb": 572.6,
+   "stored_tris": 34836,
+   "tris": 34836,
+   "meshes": 63,
+   "images": 0
+  },
+  "gear_1": {
+   "ms": 1216,
+   "mb": 300,
+   "kb": 209.1,
+   "stored_tris": 6556,
+   "tris": 6556,
+   "meshes": 1,
+   "images": 0
+  },
+  "gear_2": {
+   "ms": 1364,
+   "mb": 317,
+   "kb": 196.0,
+   "stored_tris": 6254,
+   "tris": 6254,
+   "meshes": 1,
+   "images": 0
+  }
+ }
+}

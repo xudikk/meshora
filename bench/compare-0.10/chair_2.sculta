@@ -1,0 +1,38 @@
+def leather(m) = m | mat("black_leather", color=(0.025,0.025,0.028), metallic=0.0, roughness=0.6)
+def red(m) = m | mat("red_leather", color=(0.65,0.02,0.03), metallic=0.0, roughness=0.55)
+def chrome(m) = m | mat("chrome", color=(0.8,0.81,0.83), metallic=1.0, roughness=0.15)
+def plastic(m) = m | mat("black_plastic", color=(0.04,0.04,0.045), metallic=0.0, roughness=0.4)
+def ell(cx, cy, rx, ry) = [(cx+rx*cos(i*pi/12), cy+ry*sin(i*pi/12)) for i in range(24)]
+def rect(a, b) = [(a,b),(-a,b),(-a,-b),(a,-b)]
+def recline(m) = m | rot(-10,0,0) | move(0,0.25,0.45)
+# base (front = -Y)
+spokes = chrome(loft([(0.02,rect(0.026,0.034)),(0.31,rect(0.013,0.02))]) | rot(0,90,0) | rot(0,6,0) | move(0,0,0.125) | radial(5))
+hub = chrome(cone(0.06,0.045,0.08, at=(0,0,0.125)))
+_wheel = cyl(0.031,0.02,axis=y,at=[(0.32,-0.018,0.031),(0.32,0.018,0.031)]) | bevel(sharp,0.004,segs=2)
+wheels = plastic(_wheel | radial(5))
+forks = chrome(cyl(0.012,0.055,at=(0.305,0,0.068)) | add(cyl(0.008,0.05,axis=y,at=(0.32,0,0.031))) | radial(5))
+lift_outer = plastic(cyl(0.036,0.13,z0=0.15))
+lift_rod = chrome(cyl(0.022,0.13,z0=0.27))
+plate = plastic(box(0.26,0.3,0.035,z0=0.375) | bevel(all,0.008,segs=2))
+# seat
+cushion = leather(box(0.44,0.52,0.095,at=(0,-0.02,0.4525)) | bevel(all,0.03,segs=4))
+_sb = loft([(-0.27,ell(0,0,0.03,0.03)),(-0.255,ell(0,0,0.05,0.05)),(-0.2,ell(0,0,0.06,0.062)),(0.15,ell(0,0,0.06,0.068)),(0.23,ell(0,0,0.05,0.055)),(0.25,ell(0,0,0.03,0.03))]) | rot(90,0,0)
+seat_bolsters = leather(_sb | move(0.225,-0.02,0.475) | add(_sb | move(-0.225,-0.02,0.475)))
+seat_stripes = red(box(0.045,0.47,0.02,at=[(-0.12,-0.025,0.494),(0.12,-0.025,0.494)]) | bevel(all,0.005,segs=2))
+seat_front = red(box(0.285,0.012,0.03,at=(0,-0.279,0.4525)) | bevel(all,0.004,segs=2))
+# backrest
+_half = [(0.19,0),(0.22,0.12),(0.225,0.3),(0.26,0.45),(0.27,0.56),(0.24,0.66),(0.18,0.74),(0.165,0.82),(0.12,0.86)]
+_other = [(-0.12,0.86),(-0.165,0.82),(-0.18,0.74),(-0.24,0.66),(-0.27,0.56),(-0.26,0.45),(-0.225,0.3),(-0.22,0.12),(-0.19,0)]
+back_shell = leather(recline(extrude2d(_half + _other, z0=-0.045, z1=0.045) | rot(90,0,0) | bevel(sharp,0.018,segs=3)))
+def wing(s) = loft([(0.03,ell(s*0.19,-0.03,0.02,0.02)),(0.06,ell(s*0.2,-0.04,0.045,0.045)),(0.3,ell(s*0.215,-0.045,0.05,0.055)),(0.45,ell(s*0.24,-0.055,0.055,0.07)),(0.57,ell(s*0.245,-0.055,0.052,0.07)),(0.66,ell(s*0.215,-0.045,0.042,0.05)),(0.71,ell(s*0.19,-0.03,0.02,0.02))])
+def wingred(s) = loft([(0.36,ell(s*0.224,-0.05,0.03,0.04)),(0.38,ell(s*0.227,-0.052,0.046,0.067)),(0.45,ell(s*0.238,-0.056,0.05,0.077)),(0.57,ell(s*0.243,-0.056,0.047,0.077)),(0.62,ell(s*0.23,-0.05,0.042,0.066)),(0.64,ell(s*0.225,-0.05,0.03,0.04))])
+back_bolsters = leather(recline(wing(1) | add(wing(-1))))
+back_panels = red(recline(wingred(1) | add(wingred(-1))))
+back_stripes = red(recline(box(0.04,0.02,0.6,at=[(-0.115,-0.043,0.4),(0.115,-0.043,0.4)]) | bevel(all,0.005,segs=2)))
+headrest = leather(recline(box(0.27,0.08,0.15,at=(0,-0.075,0.73)) | bevel(all,0.036,segs=5)))
+head_stripe = red(recline(box(0.05,0.084,0.152,at=(0,-0.075,0.73)) | bevel(all,0.036,segs=5)))
+lumbar = leather(recline(box(0.3,0.09,0.17,at=(0,-0.08,0.22)) | bevel(all,0.04,segs=5)))
+lumbar_stripe = red(recline(box(0.05,0.094,0.172,at=(0,-0.08,0.22)) | bevel(all,0.04,segs=5)))
+# armrests
+arm_posts = plastic(box(0.22,0.06,0.022,at=[(-0.21,0,0.4),(0.21,0,0.4)]) | add(box(0.03,0.06,0.28,at=[(-0.31,0,0.529),(0.31,0,0.529)])) | bevel(sharp,0.005))
+arm_pads = leather(box(0.085,0.27,0.035,at=[(-0.307,-0.02,0.682),(0.307,-0.02,0.682)]) | bevel(all,0.014,segs=4))

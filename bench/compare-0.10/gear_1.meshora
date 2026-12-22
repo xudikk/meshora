@@ -1,0 +1,11 @@
+// Spur gear z24 m2, Y axis; gear face y -6..6mm, hub up to 16mm
+steel = metal(#c4c7cb, rough: 0.35)
+blank = gear(24, 2mm, 12mm).chamfer(0.5mm, edges: [top, bottom])
+hub = cylinder(12mm, 12mm).chamfer(0.5mm, edges: top).move(0, 10mm, 0)
+bore = cylinder(5mm, 30mm).move(0, 5mm, 0)
+flare1 = cylinder(6mm, 1mm, top: 5mm).move(0, -6mm, 0)
+flare2 = cylinder(5mm, 1mm, top: 6mm).move(0, 16mm, 0)
+key = box(6.5mm, 30mm, 3mm).move(3.25mm, 5mm, 0)
+screw = cylinder(2mm, 16mm).rotate(90, 0, 0).move(0, 11mm, 8mm)
+spur = (union(blank, hub) - bore - flare1 - flare2 - key - screw).mat(steel)
+export spur

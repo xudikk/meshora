@@ -1,0 +1,32 @@
+set name = "chair"
+blk = leather(#151515, rough: 0.6)
+red = leather(#c4161c, rough: 0.6)
+chr = chrome(#d8dadd)
+plas = plastic(#1a1a1a)
+rub = rubber(#101010)
+
+// base
+hub = cylinder(0.045, 0.07, round: 0.8cm).move(0, 0.115, 0).mat(chr)
+spokes = beam([0.03, 0.12, 0], [0.31, 0.085, 0], 0.036).mat(chr).radial(5)
+wheel = cylinder(0.03, 0.02, round: 0.5cm).rotate(90, 0, 0)
+caster = wheel.move(0.31, 0.03, 0.016).mat(rub) + wheel.move(0.31, 0.03, -0.016).mat(rub) + box(0.045, 0.02, 0.012, round: 0.3cm).move(0.31, 0.05, 0).mat(plas) + cylinder(0.009, 0.04).move(0.31, 0.07, 0).mat(chr)
+casters = caster.radial(5)
+sleeve = cylinder(0.03, 0.14, round: 0.3cm).move(0, 0.21, 0).mat(plas)
+piston = cylinder(0.018, 0.14).move(0, 0.33, 0).mat(chr)
+mech = box(0.26, 0.035, 0.3, round: 1cm).move(0, 0.385, 0).mat(plas)
+
+// seat
+seat = blend(cushion(0.44, 0.11, 0.52).move(0, 0.445, 0.02).mat(blk), capsule(0.05, 0.5).rotate(90, 0, 0).move(0.225, 0.47, 0.02).mat(blk).mirror(x), box(0.05, 0.03, 0.42, round: 1cm).move(0.12, 0.492, 0.03).mat(red).mirror(x), r: 2.5cm)
+
+// backrest, centered then reclined
+outline = spline([[-0.22, -0.41], [-0.21, -0.15], [-0.28, 0.12], [-0.25, 0.27], [-0.17, 0.4], [0.17, 0.4], [0.25, 0.27], [0.28, 0.12], [0.21, -0.15], [0.22, -0.41]])
+shell = blend(extrude(outline, 0.09, round: 3cm).mat(blk), capsule(0.04, 0.42).rotate(0, 0, -8).move(0.225, 0.07, 0.055).mat(red).mirror(x), capsule(0.035, 0.28).move(0.19, -0.26, 0.045).mat(blk).mirror(x), box(0.035, 0.7, 0.03, round: 1cm).move(0.115, 0, 0.04).mat(red).mirror(x), r: 1.5cm)
+headrest = cushion(0.28, 0.14, 0.08).move(0, 0.27, 0.08).mat(red)
+lumbar = cushion(0.32, 0.19, 0.09).move(0, -0.2, 0.085).mat(red)
+back = (shell + headrest + lumbar).rotate(-10, 0, 0).move(0, 0.89, -0.25)
+bracket = box(0.05, 0.03, 0.2, round: 0.8cm).move(0.1, 0.4, -0.2).mat(chr).mirror(x)
+
+// armrests
+arm = beam([0.1, 0.39, 0], [0.31, 0.39, 0], 0.03).mat(plas) + box(0.03, 0.27, 0.06, round: 0.8cm).move(0.305, 0.51, 0).mat(plas) + box(0.085, 0.035, 0.27, round: 1.4cm).move(0.305, 0.66, 0.02).mat(blk)
+arms = arm.mirror(x)
+export hub, spokes, casters, sleeve, piston, mech, seat, back, bracket, arms

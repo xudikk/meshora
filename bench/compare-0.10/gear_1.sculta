@@ -1,0 +1,7 @@
+units("mm")
+_env = revolve([(0,0),(25.5,0),(26.1,0.6),(26.1,11.4),(25.5,12),(0,12)], segs=144)
+_hub = revolve([(0,6),(12,6),(12,21.5),(11.5,22),(0,22)], segs=96)
+_bore = revolve([(0,-1),(6.5,-1),(5,0.5),(5,21.5),(6.5,23),(0,23)], segs=64)
+_key = box(3, 6.5, 26, at=(0,3.25,11))
+_screw = cyl(2, 14, segs=32, axis=x, at=(9,0,17))
+gear1 = gear(24, module=2, h=12, pressure_angle=20, z0=0) | intersect(_env) | add(_hub) | cut(_bore) | cut(_key) | cut(_screw) | mat("steel", color=(0.72,0.73,0.75), metallic=1.0, roughness=0.35)
