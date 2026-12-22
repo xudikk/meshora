@@ -18,6 +18,11 @@ usage:
                 [--grid] [--size 1024x768] [--ssaa 2] [--angle AZ,EL] [--json]
                 [--web] [--lod N] [--merge]   web: smaller file for three.js; lod: also write N
                 lower-detail copies; merge: one mesh, one draw call per material
+                [--phone]   near, mid and far copies for phones in one go: out.glb, out.mid.glb,
+                out.far.glb (parts joined, smaller textures, far copy = 1 draw call without
+                pictures); add --web for three.js
+                [--ktx2]    textures stay compressed in graphics memory (about 8x less);
+                three.js needs KTX2Loader
                 [--svg drawing.svg] [--step part.step]   technical drawing / CAD file (mm)
                 [--stl part.stl] [--3mf part.3mf]       3D printing files (mm, Z up)
                 [--png out.png]   same as --preview
@@ -76,6 +81,8 @@ pub fn run(args: Vec<String>) {
             "--stl" => stl_out = Some(val()),
             "--3mf" => tmf_out = Some(val()),
             "--web" => o.web = Some(true),
+            "--ktx2" => o.ktx2 = Some(true),
+            "--phone" => o.phone = Some(true),
             "--full" => o.web = Some(false),
             "--merge" => o.merge = Some(true),
             "--lod" => o.lods = Some(val().parse().unwrap_or(2)),
@@ -161,7 +168,7 @@ pub fn run(args: Vec<String>) {
             js["glb"] = serde_json::json!(out.display().to_string());
             let mut lod_paths = Vec::new();
             for (i, b) in r.lods.iter().enumerate() {
-                let lp = out.with_extension(format!("lod{}.glb", i + 1));
+                let lp = out.with_extension(format!("{}.glb", r.json["lods"][i]["name"].as_str().unwrap_or("lod")));
                 write(&lp, b);
                 lod_paths.push(lp.display().to_string());
             }

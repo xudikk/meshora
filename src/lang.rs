@@ -594,6 +594,12 @@ pub struct Scene {
     pub cull: bool,
     /// number of lower-detail copies to write next to the model (0-3)
     pub lods: usize,
+    /// phone profile: write near, mid and far copies (see phone.rs)
+    pub phone: bool,
+    /// 1 = materials without a visible pattern share one tiny palette texture, 2 = all of them do
+    pub flat: u8,
+    /// pictures as KTX2 / Basis (stay compressed in graphics memory; needs a KTX2 loader)
+    pub ktx2: bool,
     /// join all parts into one mesh (one draw call per material)
     pub merge: bool,
     pub warnings: Vec<String>,
@@ -625,6 +631,9 @@ impl Scene {
             cull: self.cull,
             lods: 0,
             merge: self.merge,
+            phone: self.phone,
+            ktx2: self.ktx2,
+            flat: self.flat,
             warnings: Vec::new(),
             part_names: self.part_names.clone(),
             split: self.split,
@@ -646,6 +655,8 @@ struct Ctx {
     meshopt: bool,
     cull: bool,
     lods: usize,
+    phone: bool,
+    ktx2: bool,
     merge: bool,
     warnings: Vec<String>,
     parts: Vec<String>,
@@ -740,6 +751,7 @@ pub const METHODS: &[(&str, &str)] = &[
     (".cut(b) .join(b) .keep(b)", "boolean difference / union / intersection"),
     (".blend(r: 2cm)", "melt the parts of this shape into one smooth surface (see blend)"),
     (".subdivide(levels: 1)", "smooth and refine the shape (each level x4 triangles); great on rounded blocky shapes"),
+    (".detail(high)", "how closely this shape alone keeps its curves when the model is made compact: low | medium | high | full (every triangle), or a number (2 = twice as fine as the rest, 0.5 = half). Give high to small round things seen up close (piping, buttons, lettering), low to big plain or hidden ones"),
     (".ground()", "move so the lowest point sits on y = 0"),
     (".center()", "move so the bounding box is centered on the origin"),
     (".fillet(r, edges: all, detail: auto)", "round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface. edges: top | bottom | left | right | front | back (edges of that face, also rims of holes in it), x | y | z (straight edges along that axis), or a list like [top, y]: only those outside edges are rounded, the rest stay sharp"),
@@ -789,7 +801,7 @@ const FN_NAMES: &[&str] = &[
 ];
 const METHOD_NAMES: &[&str] = &[
     "move", "at", "rotate", "scale", "mirror", "flip", "array", "radial", "mat", "paint", "grain", "smooth", "flat", "cut", "join", "keep",
-    "ground", "center", "subdivide", "blend", "fillet", "chamfer", "bevel",
+    "ground", "center", "subdivide", "blend", "fillet", "chamfer", "bevel", "detail",
 ];
 
 /// How to call a built-in shape (shown with its errors) and how many values it takes in order.
@@ -2348,6 +2360,24 @@ impl Ctx {
                 }
                 out(crate::sweep::subdivide(&m, n))
             }
+            "detail" => {
+                a.check_named(&["level"])?;
+                let d = match a.get(0, "level") {
+                    Some(Value::Num(n)) if n > 0.0 => n.clamp(0.1, 20.0) as f32,
+                    Some(Value::Sym(s)) | Some(Value::Str(s)) => match s.as_str() {
+                        "low" => 0.5,
+                        "medium" => 1.0,
+                        "high" => 2.0,
+                        "full" | "all" => f32::INFINITY,
+                        _ => return err(at, ".detail: use low, medium, high, full or a number (2 = twice as fine as the rest)"),
+                    },
+                    _ => return err(at, ".detail: use low, medium, high, full or a number (2 = twice as fine as the rest)"),
+                };
+                let mut r = (*m).clone();
+                // like .mat, what a shape inside already says stays
+                r.tris.iter_mut().filter(|t| t.detail == 0.0).for_each(|t| t.detail = d);
+                out(r)
+            }
             "ground" => {
                 let (lo, _) = m.bounds();
                 out(m.transformed(&M4::translate(v3(0.0, -lo.y, 0.0))))
@@ -2365,7 +2395,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, merge: false, warnings: Vec::new(), parts: vec![String::new()], split: true, compact: 2.0, funcs: HashMap::new(), depth: 0 };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, phone: false, ktx2: false, merge: false, warnings: Vec::new(), parts: vec![String::new()], split: true, compact: 2.0, funcs: HashMap::new(), depth: 0 };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -2413,8 +2443,9 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                     ("tangents", Value::Sym(s)) | ("tangents", Value::Str(s)) => cx.tangents = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("profile", Value::Sym(s)) | ("profile", Value::Str(s)) => match s.as_str() {
                         "web" => cx.web = true,
-                        "full" | "godot" => cx.web = false,
-                        _ => return err(pos, "profile must be web or full"),
+                        "phone" | "mobile" => cx.phone = true,
+                        "full" | "godot" => (cx.web, cx.phone) = (false, false),
+                        _ => return err(pos, "profile must be web, phone or full"),
                     },
                     ("lod", Value::Num(n)) | ("lods", Value::Num(n)) => cx.lods = (n.max(0.0) as usize).min(3),
                     ("merge", Value::Num(n)) => cx.merge = n > 0.0,
@@ -2431,6 +2462,11 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                             _ => return err(pos, "compact must be off, low, medium or high"),
                         }
                     }
+                    ("textures", Value::Sym(s)) | ("textures", Value::Str(s)) => match s.as_str() {
+                        "ktx2" => cx.ktx2 = true,
+                        "jpeg" | "jpg" => cx.ktx2 = false,
+                        _ => return err(pos, "textures must be jpeg or ktx2"),
+                    },
                     ("cull", Value::Num(n)) => cx.cull = n > 0.0,
                     ("cull", Value::Sym(s)) | ("cull", Value::Str(s)) => cx.cull = matches!(s.as_str(), "on" | "yes" | "true"),
                     ("meshopt", Value::Num(n)) => cx.meshopt = n > 0.0,
@@ -2453,7 +2489,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                         }
                         _ => return err(pos, "quality must be low, medium, high or lossless"),
                     },
-                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt, cull, lod, merge, parts, compact)")),
+                    (n, _) => return err(pos, format!("unknown setting '{n}' (settings: quality, texsize, name, dirt, tangents, profile, meshopt, cull, lod, merge, parts, compact, textures)")),
                 }
             }
             Stmt::Export(items) => {
@@ -2485,5 +2521,5 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, lods: cx.lods, merge: cx.merge, warnings: cx.warnings, part_names: cx.parts, split: cx.split, compact: cx.compact, instances: Vec::new() })
+    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, lods: cx.lods, phone: cx.phone, ktx2: cx.ktx2, flat: 0, merge: cx.merge, warnings: cx.warnings, part_names: cx.parts, split: cx.split, compact: cx.compact, instances: Vec::new() })
 }

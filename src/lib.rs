@@ -15,6 +15,7 @@ pub mod cli;
 pub mod csg;
 pub mod docs;
 pub mod glb;
+pub mod ktx2;
 pub mod lang;
 pub mod material;
 pub mod math;
@@ -25,6 +26,7 @@ pub mod meshopt;
 pub mod noise;
 pub mod optimize;
 pub mod par;
+pub mod phone;
 pub mod photo;
 pub mod prim;
 pub mod render;
@@ -34,7 +36,8 @@ pub mod text;
 
 pub struct BuildResult {
     pub glb: Option<Vec<u8>>,
-    /// lower-detail copies of the model (LOD 1, 2, ...), when asked for
+    /// lower-detail copies of the model, when asked for; their names (lod1, lod2, ... or
+    /// mid, far for the phone profile) are in `json["lods"][i]["name"]`
     pub lods: Vec<Vec<u8>>,
     pub png: Option<Vec<u8>>,
     /// technical drawing (front, top, side, isometric) when asked for
@@ -64,6 +67,10 @@ pub struct BuildOpts {
     pub lods: Option<usize>,
     /// override `set profile` (true = web)
     pub web: Option<bool>,
+    /// override `set profile = phone` (near, mid and far copies)
+    pub phone: Option<bool>,
+    /// override `set textures = ktx2`
+    pub ktx2: Option<bool>,
     /// override `set merge`
     pub merge: Option<bool>,
     /// also make an SVG drawing
@@ -80,7 +87,7 @@ pub struct BuildOpts {
 
 impl Default for BuildOpts {
     fn default() -> Self {
-        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, merge: None, svg: false, step: false, stl: false, threemf: false, check: true }
+        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, phone: None, ktx2: None, merge: None, svg: false, step: false, stl: false, threemf: false, check: true }
     }
 }
 
@@ -132,6 +139,12 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     if let Some(w) = o.web {
         scene.web = w;
     }
+    if let Some(k) = o.ktx2 {
+        scene.ktx2 = k;
+    }
+    if let Some(p) = o.phone {
+        scene.phone = p;
+    }
     if let Some(m) = o.merge {
         scene.merge = m;
     }
@@ -169,7 +182,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         }
     }
     let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
-    if scene.merge && scene.nodes.len() > 1 {
+    if scene.merge && scene.nodes.len() > 1 && !scene.phone {
         let mut all = mesh::Mesh::new();
         for (_, m) in scene.nodes.drain(..) {
             all.tris.extend(m.tris);
@@ -182,7 +195,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     let parts: Vec<serde_json::Value> = scene.nodes.iter().map(|(n, m)| serde_json::json!({"name": n, "triangles": m.tris.len()})).collect();
     let mut js = serde_json::json!({"ok": true, "name": scene.name, "parts": parts, "warnings": scene.warnings});
     let te = Clock::start();
-    let (bytes, st) = glb::export(&scene, &mut cache);
+    let (bytes, st) = if scene.phone { glb::export(&phone::level(&scene, &phone::LEVELS[0]), &mut glb::TexCache::default()) } else { glb::export(&scene, &mut cache) };
     let ms_export = te.ms();
     let (lo, hi) = st.bounds;
     let sz = hi - lo;
@@ -202,6 +215,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     js["triangles"] = serde_json::json!(st.triangles);
     js["stored_triangles"] = serde_json::json!(st.stored_triangles);
     js["vertices"] = serde_json::json!(st.vertices);
+    js["draw_calls"] = serde_json::json!(st.draws);
     js["copies"] = serde_json::json!(st.copies);
     js["size_m"] = serde_json::json!([sz.x, sz.y, sz.z]);
     js["min"] = serde_json::json!([lo.x, lo.y, lo.z]);
@@ -214,7 +228,17 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         // lower-detail copies: fewer triangles, smaller textures
         let diag = sz.len().max(1e-3);
         let mut lod_kb = Vec::new();
-        for level in 1..=scene.lods {
+        if scene.phone {
+            report.push_str(&format!("near: {} triangles, {} KB, {} draw calls\n", st.triangles, st.bytes / 1024, st.draws));
+            for l in &phone::LEVELS[1..] {
+                let (b, lst) = glb::export(&phone::level(&scene, l), &mut glb::TexCache::default());
+                let from = (l.from * diag * 10.0).round() / 10.0;
+                report.push_str(&format!("{}: {} triangles, {} KB, {} draw calls, use from {from} m away\n", l.name, lst.triangles, lst.bytes / 1024, lst.draws));
+                lod_kb.push(serde_json::json!({"name": l.name, "triangles": lst.triangles, "kb": lst.bytes / 1024, "draw_calls": lst.draws, "from_m": from}));
+                lods.push(b);
+            }
+        }
+        for level in 1..=if scene.phone { 0 } else { scene.lods } {
             let (ratio, err) = [(0.5, 0.002), (0.25, 0.006), (0.12, 0.015)][level - 1];
             let mut ls = scene.clone_shallow();
             for (_, m) in ls.nodes.iter_mut() {
@@ -224,7 +248,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
             let mut lc = glb::TexCache::default();
             let (b, lst) = glb::export(&ls, &mut lc);
             report.push_str(&format!("lod {level}: {} triangles, {} KB\n", lst.triangles, lst.bytes / 1024));
-            lod_kb.push(serde_json::json!({"triangles": lst.triangles, "kb": lst.bytes / 1024}));
+            lod_kb.push(serde_json::json!({"name": format!("lod{level}"), "triangles": lst.triangles, "kb": lst.bytes / 1024}));
             lods.push(b);
         }
         if !lod_kb.is_empty() {

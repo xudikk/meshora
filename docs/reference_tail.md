@@ -57,6 +57,13 @@ curved areas keep the triangles their curve needs. The surface moves at most abo
 the model looks the same with 2-4 times fewer triangles. Surface detail made by `.wrinkle` keeps its own, finer limit. `set compact = low` keeps more detail,
 `high` removes more, `off` keeps every triangle.
 
+One shape can ask for more or less than the rest: `.detail(high)` allows half the change (piping,
+buttons, letters seen up close), `.detail(low)` twice as much (big plain or hidden parts),
+`.detail(full)` keeps every triangle, and a number says how many times finer (`.detail(3)`,
+`.detail(0.25)`). Like `.mat` on a group, what a shape inside already says stays:
+`(cord.detail(high) + pad).detail(low)` keeps the cord fine. Lighter copies (`--lod`, `--phone`)
+also hold on to finer shapes longest. A `blend(...)` is one surface: put `.detail` after it.
+
 ## Drawings and CAD (SVG, STEP)
 
 `meshora build chair.meshora --svg chair.svg --step chair.step` (MCP: `svg: true`, `step: true`
@@ -94,6 +101,41 @@ metallic, normal map; JPEG by default, identical maps stored once) following glT
 no manual setup. `neon` uses emission (with `KHR_materials_emissive_strength` above 1).
 `glass` adds `KHR_materials_transmission` and `KHR_materials_ior`, so viewers that support them
 draw real see-through glass; Godot uses the alpha.
+
+## Phones: near, mid and far in one go
+
+`meshora build chair.meshora -o chair.glb --phone` (or `set profile = phone`; MCP `profile: "phone"`)
+writes three files:
+
+| File | For | What changes |
+|---|---|---|
+| `chair.glb` | near | same shape; all parts joined into one mesh; materials without a visible pattern (chrome, paint, neon) share one tiny palette picture, so a model is about one draw call per textured material |
+| `chair.mid.glb` | from 3 model sizes away | about a third of the triangles, 256 px textures, no pieces under 0.6% of the model |
+| `chair.far.glb` | from 9 model sizes away | about a tenth of the triangles, no textures: one draw call (glass is one more) |
+
+The report prints each file's triangles, KB, draw calls and the distance to switch at. Up to there
+the shape changes by less than about one pixel on a 1080-pixel-high screen. Lean models keep at
+least 2,000 (mid) and 600 (far) triangles when they have them. Without `--web` the files are plain
+glTF for Godot, Blender and any viewer; `--phone --web` makes them smaller for three.js. Parts are
+joined, so names inside the model are gone: use the normal build when you need to move a part.
+
+```js
+const lod = new THREE.LOD(), names = ['chair.glb', 'chair.mid.glb', 'chair.far.glb'], from = [0, 5.1, 15.3];
+for (const i of [2, 1, 0]) lod.addLevel((await loader.loadAsync(names[i])).scene, from[i], 0.1);
+scene.add(lod);
+```
+
+In Godot put the three scenes under one Node3D and set `visibility_range_begin` / `_end` on their
+meshes to the same distances.
+
+`--ktx2` (or `set textures = ktx2`) stores pictures as KTX2 / Basis Universal: files are the same
+size or a little smaller, and the pictures stay compressed in graphics memory (4 to 8 bits per
+pixel instead of 32). three.js needs its `KTX2Loader`; leave it off for Godot and Blender:
+
+```js
+const ktx2 = new KTX2Loader().setTranscoderPath('/basis/').detectSupport(renderer);
+const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+```
 
 ## Web profile, LODs and many copies
 

@@ -34,6 +34,7 @@ struct Poly {
     wrap: [f64; 2],
     part: u32,
     fine: f32,
+    detail: f32,
 }
 
 impl Poly {
@@ -102,10 +103,10 @@ fn split(
                 }
             }
             if f.len() >= 3 {
-                front.push(Poly { v: f, plane: poly.plane, mat: poly.mat, wrap: poly.wrap, part: poly.part, fine: poly.fine });
+                front.push(Poly { v: f, plane: poly.plane, mat: poly.mat, wrap: poly.wrap, part: poly.part, fine: poly.fine, detail: poly.detail });
             }
             if b.len() >= 3 {
-                back.push(Poly { v: b, plane: poly.plane, mat: poly.mat, wrap: poly.wrap, part: poly.part, fine: poly.fine });
+                back.push(Poly { v: b, plane: poly.plane, mat: poly.mat, wrap: poly.wrap, part: poly.part, fine: poly.fine, detail: poly.detail });
             }
         }
     }
@@ -246,13 +247,13 @@ fn to_polys(m: &Mesh) -> Vec<Poly> {
                 // convex check: d must lie on the far side of edge a-c from b
                 let convex = (t.v[2].p - t.v[0].p).cross(d.p - t.v[0].p).dot(plane.n) > 0.0;
                 if coplanar && convex && Plane::from_points(u.v[0].p, u.v[1].p, u.v[2].p).map(|q| q.n.dot(plane.n) > 0.999).unwrap_or(false) {
-                    out.push(Poly { v: vec![t.v[0], t.v[1], t.v[2], d], plane, mat: t.mat, wrap: t.wrap, part: t.part, fine: t.fine });
+                    out.push(Poly { v: vec![t.v[0], t.v[1], t.v[2], d], plane, mat: t.mat, wrap: t.wrap, part: t.part, fine: t.fine, detail: t.detail });
                     i += 2;
                     continue;
                 }
             }
         }
-        out.push(Poly { v: t.v.to_vec(), plane, mat: t.mat, wrap: t.wrap, part: t.part, fine: t.fine });
+        out.push(Poly { v: t.v.to_vec(), plane, mat: t.mat, wrap: t.wrap, part: t.part, fine: t.fine, detail: t.detail });
         i += 1;
     }
     out
@@ -262,7 +263,7 @@ fn to_mesh(polys: Vec<Poly>) -> Mesh {
     let mut m = Mesh::new();
     for p in polys {
         for i in 1..p.v.len() - 1 {
-            let t = Tri { v: [p.v[0], p.v[i], p.v[i + 1]], mat: p.mat, wrap: p.wrap, part: p.part, fine: p.fine };
+            let t = Tri { v: [p.v[0], p.v[i], p.v[i + 1]], mat: p.mat, wrap: p.wrap, part: p.part, fine: p.fine, detail: p.detail };
             if t.area() > 1e-14 {
                 m.tris.push(t);
             }

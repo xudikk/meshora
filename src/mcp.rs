@@ -16,7 +16,8 @@ fn tools() -> Value {
                 "save": {"type": "string", "description": "path of the .glb to write; omit to only preview"},
                 "view": {"type": "string", "enum": ["iso", "front", "side", "back", "top", "grid"], "description": "camera, default iso"},
                 "image": {"type": "boolean", "description": "return the PNG preview, default true"},
-                "profile": {"type": "string", "enum": ["full", "web"], "description": "web: smaller file for three.js (needs MeshoptDecoder); full: Godot, Blender, any viewer (default)"},
+                "profile": {"type": "string", "enum": ["full", "web", "phone", "phone-web"], "description": "web: smaller file for three.js (needs MeshoptDecoder); phone: also saves name.mid.glb and name.far.glb, few draw calls (phone-web: the same for three.js); full: Godot, Blender, any viewer (default)"},
+                "ktx2": {"type": "boolean", "description": "KTX2 textures: about 8x less graphics memory on phones (three.js needs KTX2Loader)"},
                 "merge": {"type": "boolean", "description": "join all parts into one mesh: one draw call per material (best for many copies)"},
                 "lods": {"type": "integer", "minimum": 0, "maximum": 3, "description": "also save this many lower-detail copies next to the .glb (name.lod1.glb ...)"},
                 "svg": {"type": "boolean", "description": "also save a technical drawing (front, top, side, iso views with sizes) as name.svg"},
@@ -78,7 +79,9 @@ fn call(name: &str, args: &Value) -> Value {
                     ssaa: 2,
                     angles: None,
                     lods: args["lods"].as_u64().map(|n| n as usize),
-                    web: args["profile"].as_str().map(|p| p == "web"),
+                    web: args["profile"].as_str().map(|p| p == "web" || p == "phone-web"),
+                    phone: args["profile"].as_str().map(|p| p.starts_with("phone")),
+                    ktx2: args["ktx2"].as_bool(),
                     merge: args["merge"].as_bool(),
                     svg: save.is_some() && args["svg"].as_bool().unwrap_or(false),
                     step: save.is_some() && args["step"].as_bool().unwrap_or(false),
@@ -97,7 +100,7 @@ fn call(name: &str, args: &Value) -> Value {
                     return text(format!("{report}error: cannot write {path}: {e}"), true);
                 }
                 for (i, b) in r.lods.iter().enumerate() {
-                    let lp = format!("{}.lod{}.glb", path.trim_end_matches(".glb"), i + 1);
+                    let lp = format!("{}.{}.glb", path.trim_end_matches(".glb"), r.json["lods"][i]["name"].as_str().unwrap_or("lod"));
                     if let Err(e) = std::fs::write(&lp, b) {
                         return text(format!("{report}error: cannot write {lp}: {e}"), true);
                     }

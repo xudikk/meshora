@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Phone profile:** `--phone` writes near, mid and far copies from one build. Parts are joined,
+  materials without a pattern share one small palette picture, and the far copy is one draw call
+  without textures. Example gaming chair: 103 draw calls -> 10 / 7 / 1.
+- **KTX2 textures:** `--ktx2` keeps pictures compressed in graphics memory (own Basis Universal
+  ETC1S encoder, no extra tools). three.js reads them with `KTX2Loader`.
+- **Detail per part:** `.detail(low | medium | high | full | number)` sets how closely one shape
+  keeps its curves; before, `set compact` was for the whole model only.
 - `examples/gaming_chair.meshora` rebuilt from scratch: a sculpted bucket seat and backrest with
   padded panels, quilting, piping, stitches, pillows on elastic bands, hinges, 4D armrests and a
   new base. More detail costs size: 7,274 -> 21,853 triangles, 417 -> 992 KB (web 200 -> 530 KB).

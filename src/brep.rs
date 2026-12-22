@@ -88,6 +88,7 @@ struct Attr {
     mat: f64,
     part: f64,
     fine: f64,
+    detail: f64,
     wrap: [f64; 2],
 }
 impl std::ops::Add for Attr {
@@ -100,6 +101,7 @@ impl std::ops::Add for Attr {
             mat: self.mat + o.mat,
             part: self.part + o.part,
             fine: self.fine + o.fine,
+            detail: self.detail + o.detail,
             wrap: [self.wrap[0] + o.wrap[0], self.wrap[1] + o.wrap[1]],
         }
     }
@@ -114,6 +116,7 @@ impl std::ops::Mul<f64> for Attr {
             mat: self.mat * k,
             part: self.part * k,
             fine: self.fine * k,
+            detail: self.detail * k,
             wrap: [self.wrap[0] * k, self.wrap[1] * k],
         }
     }
@@ -147,6 +150,7 @@ fn mesh_mfd(m: &Mesh) -> Option<Manifold<Attr>> {
                 mat: t.mat.map(|x| x as f64 + 1.0).unwrap_or(0.0),
                 part: t.part as f64,
                 fine: t.fine as f64,
+                detail: t.detail as f64,
                 wrap: t.wrap,
             });
         }
@@ -195,7 +199,7 @@ pub fn mesh_boolean(a: &Mesh, b: &Mesh, op: char) -> Option<Mesh> {
             v[k] = Vertex { p: v3(q.x, q.y, q.z), n: v3(at.n[0], at.n[1], at.n[2]).norm(), uv: at.uv, ao: at.ao as f32 };
         }
         let mat = a0.mat.round();
-        out.tris.push(Tri { v, mat: if mat >= 1.0 { Some(mat as usize - 1) } else { None }, wrap: a0.wrap, part: a0.part.round().max(0.0) as u32, fine: a0.fine as f32 });
+        out.tris.push(Tri { v, mat: if mat >= 1.0 { Some(mat as usize - 1) } else { None }, wrap: a0.wrap, part: a0.part.round().max(0.0) as u32, fine: a0.fine as f32, detail: a0.detail as f32 });
     }
     // cutter faces come out turned over (their normals too); corners made along the cut
     // with no usable normal get the face normal
@@ -1069,7 +1073,7 @@ pub fn to_mesh(s: &Solid) -> Mesh {
     for (t, tag) in &s.tris {
         let n = (t[1] - t[0]).cross(t[2] - t[0]).norm();
         let mat = if *tag >= 1.0 { Some(*tag as usize - 1) } else { None };
-        m.tris.push(Tri { v: [Vertex::new(t[0], n), Vertex::new(t[1], n), Vertex::new(t[2], n)], mat, wrap: [0.0; 2], part: 0, fine: 0.0 });
+        m.tris.push(Tri { v: [Vertex::new(t[0], n), Vertex::new(t[1], n), Vertex::new(t[2], n)], mat, wrap: [0.0; 2], part: 0, fine: 0.0, detail: 0.0 });
     }
     m.smooth(35.0);
     m.reproject_uv(1);

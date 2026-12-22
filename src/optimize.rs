@@ -174,6 +174,24 @@ fn components(m: &Mesh) -> (Vec<usize>, usize) {
     (out, n)
 }
 
+/// Leave out loose pieces (connected by corners) whose bounding box is smaller than `size`.
+pub fn drop_small(m: &mut Mesh, size: f64) {
+    let (cid, nc) = components(m);
+    let mut bb = vec![(v3(f64::MAX, f64::MAX, f64::MAX), v3(f64::MIN, f64::MIN, f64::MIN)); nc];
+    for (t, &c) in m.tris.iter().zip(&cid) {
+        for v in &t.v {
+            bb[c].0 = bb[c].0.min(v.p);
+            bb[c].1 = bb[c].1.max(v.p);
+        }
+    }
+    let mut i = 0;
+    m.tris.retain(|_| {
+        i += 1;
+        let (lo, hi) = bb[cid[i - 1]];
+        (hi - lo).len() >= size
+    });
+}
+
 /// Remove triangles whose whole face is buried inside another closed, opaque part
 /// (the back of a coin set into a counter, the underside of a top resting on a body).
 /// Returns the number of triangles removed.
@@ -411,7 +429,12 @@ fn simplify_core(m: &Mesh, ratio: f64, max_err: f64, tilt: Option<(f64, f64)>, l
             alive[ti] = false;
             continue;
         }
-        let pq = plane_quadric(cr.norm(), a, area);
+        // finer parts (.detail) count their error more, so lighter copies keep them longest
+        let k = match m.tris[ti].detail {
+            d if d > 0.0 && attrs => (d as f64).clamp(0.25, 4.0),
+            _ => 1.0,
+        };
+        let pq = plane_quadric(cr.norm(), a, if tilt.is_none() { area * k * k } else { area });
         for &v in t {
             qadd(&mut q[v], &pq);
             vt[v].push(ti);
@@ -650,6 +673,17 @@ fn simplify_core(m: &Mesh, ratio: f64, max_err: f64, tilt: Option<(f64, f64)>, l
 /// and the surface moves at most about `factor` x 0.4 mm on a 30 cm part (factor 2 = default).
 /// Returns how many triangles were removed.
 pub fn compact(nodes: &mut [(String, Mesh)], factor: f64) -> usize {
+    // compact = off, but shapes with their own .detail(low) are still thinned out
+    let factor = if factor <= 0.0 && nodes.iter().any(|(_, m)| m.tris.iter().any(|t| t.detail > 0.0 && t.detail < 1.0)) {
+        for t in nodes.iter_mut().flat_map(|(_, m)| m.tris.iter_mut()) {
+            if t.detail == 0.0 || t.detail >= 1.0 {
+                t.detail = f32::INFINITY;
+            }
+        }
+        2.0
+    } else {
+        factor
+    };
     if factor <= 0.0 {
         return 0;
     }
@@ -668,13 +702,13 @@ pub fn compact(nodes: &mut [(String, Mesh)], factor: f64) -> usize {
     // more bands than the whole model shows; about 30% fewer triangles, same look in full view
     let floor = (0.0003 * model).clamp(0.00005, 0.0008);
     crate::par::chunks(nodes, |_, ch| for (_, m) in ch.iter_mut() {
-        let mut parts: Vec<(u32, Mesh)> = Vec::new();
+        let mut parts: Vec<((u32, u32), Mesh)> = Vec::new();
         for t in m.tris.drain(..) {
-            match parts.iter_mut().find(|(p, _)| *p == t.part) {
+            let id = (t.part, t.detail.to_bits());
+            match parts.iter_mut().find(|(p, _)| *p == id) {
                 Some((_, pm)) => pm.tris.push(t),
                 None => {
                     let mut pm = Mesh::new();
-                    let id = t.part;
                     pm.tris.push(t);
                     parts.push((id, pm));
                 }
@@ -687,10 +721,19 @@ pub fn compact(nodes: &mut [(String, Mesh)], factor: f64) -> usize {
             }
             let (lo, hi) = pm.bounds();
             let diag = (hi - lo).len();
-            let mut tol = factor * (0.0013 * diag).clamp(floor, 0.0016);
+            // .detail(...): this shape is kept finer or coarser than the rest
+            let finer = match pm.tris[0].detail {
+                d if d.is_infinite() => {
+                    m.tris.extend(pm.tris);
+                    continue;
+                }
+                d if d > 0.0 => d as f64,
+                _ => 1.0,
+            };
+            let mut tol = factor / finer * (0.0013 * diag).clamp(floor, 0.0016);
             // fine surface detail (wrinkles) sets its own, smaller limit
             if let Some(fine) = pm.tris.iter().map(|t| t.fine).filter(|&f| f > 0.0).reduce(f32::min) {
-                tol = tol.min(fine as f64);
+                tol = tol.min(fine as f64 / finer);
             }
             let s = simplify_with(&pm, 0.0, tol, true);
             m.tris.extend(s.tris);

@@ -35,6 +35,9 @@ pub struct Tri {
     /// how far (m) the compact pass may move this triangle; 0 = no own limit
     /// (set by surface detail such as .wrinkle, which must not be smoothed away)
     pub fine: f32,
+    /// set by .detail(...): how much finer than the rest of the model this triangle is kept
+    /// (2 = half the allowed change, 0 = not set, infinity = keep every triangle)
+    pub detail: f32,
 }
 
 impl Tri {
@@ -102,7 +105,7 @@ impl Mesh {
         Mesh { tris: Vec::new(), pieces: Vec::new() }
     }
     pub fn push(&mut self, a: Vertex, b: Vertex, c: Vertex) {
-        let t = Tri { v: [a, b, c], mat: None, wrap: [0.0; 2], part: 0, fine: 0.0 };
+        let t = Tri { v: [a, b, c], mat: None, wrap: [0.0; 2], part: 0, fine: 0.0, detail: 0.0 };
         if t.area() > 1e-14 {
             self.tris.push(t);
         }
@@ -135,7 +138,7 @@ impl Mesh {
                 if flip {
                     v.swap(1, 2);
                 }
-                Tri { v, mat: t.mat, wrap: t.wrap, part: t.part, fine: t.fine }
+                Tri { v, mat: t.mat, wrap: t.wrap, part: t.part, fine: t.fine, detail: t.detail }
             })
             .collect();
         Mesh { tris, pieces: self.pieces.iter().map(|p| p.transformed(m)).collect() }

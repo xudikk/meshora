@@ -2,7 +2,6 @@
 // The seat and the backrest are skins over measured cross-sections (loft with 3D rings), so
 // each is one sculpted bucket; padded panels, piping and stitches then follow the same surface.
 set name = "gaming_chair"
-set compact = low
 black  = leather(#17171a, rough: 0.46)
 quilt  = leather(#1d1d21, rough: 0.55)
 red    = leather(#b5121b, rough: 0.42)
@@ -42,7 +41,7 @@ ys = [0, 0.01, 0.02, 0.04] + range(0.07, 0.78, 0.03) + [0.79, 0.81, 0.83, 0.845,
 slot(g) = extrude(rect(0.044 + g, 0.082 + g, round: 0.014 + g / 2), 0.3)
 slots(g) = slot(g).rotate(0, 0, 14).move(0.082, 0.678, 0).mirror(x)
 bring(s, y) = for p in outline(s): [p[0], y, p[1]]
-backshell = (loft(for y in ys: bring(B(y), y)).mat(black) - slots(0).mat(nylon))
+backshell = (loft(for y in ys: bring(B(y), y)).mat(black) - slots(0).mat(nylon)).detail(low)
 
 // a padded strip on the inner face of a bolster: from the seam (u 0) to the ridge (u 1)
 strip(s, h, u0: 0) = strip2(s, h, s[1] + 0.004 + u0 * (s[0] - 0.04 - s[1]), s[3] + 0.001 + u0 * s[2])
@@ -62,16 +61,16 @@ ridge(s) = [s[0] - 0.020, s[3] + s[2] + 0.001]
 turn(p, a, b) = [[p[0] - 0.012, p[1] + a * 0.55, p[2] + b * 0.55], [p[0] - 0.032, p[1] + a, p[2] + b]]
 loop(l) = l + (for i in 1..(len(l) + 1): [-l[-i][0], l[-i][1], l[-i][2]])   // the same path back down the other side
 bpipe(p, y) = [p[0], y, p[1]]
-backcord = sweep(circle(0.0032, seg: 8), loop((for y in ys: bpipe(ridge(B(y)), y)) + turn(bpipe(ridge(B(0.88)), 0.88), 0.002, 0))).mat(cord)
+backcord = sweep(circle(0.0032, seg: 8), loop((for y in ys: bpipe(ridge(B(y)), y)) + turn(bpipe(ridge(B(0.88)), 0.88), 0.002, 0))).mat(cord).detail(high)
 
 rearpath(s, y) = [s[0] - 0.046, y, s[4] - 0.0025]
 rearcord = sweep(circle(0.003, seg: 8), loop((for y in ys: rearpath(B(y), y)) + turn(rearpath(B(0.88), 0.879), 0.002, 0))).mat(black)
 rstrip(s, y, h) = (for u in range(0, 1.01, 0.125): [0.094 - 0.024 * u, y, s[4] - 0.0012 - h * puff(u)]) + [[0.072, y, s[4] + 0.008], [0.092, y, s[4] + 0.008]]
-rearstripe = loft(for i in 0..19: rstrip(B(0.07 + i * 0.03), 0.07 + i * 0.03, 0.004)).mat(red).mirror(x)
+rearstripe = loft(for i in 0..19: rstrip(B(0.07 + i * 0.03), 0.07 + i * 0.03, 0.004)).mat(red).detail(0.3).mirror(x)
 
 // thread along the inner edge of the red pads
 seam(s, y, u, w) = [mix(s[1], s[0] - 0.03, u) - 0.0045, y, s[3] + s[2] * u + w]
-backstitch = stitches(for i in 0..16: seam(B(0.07 + i * 0.03), 0.07 + i * 0.03, 0.14 + 0.5 * drop((i - 10) / 8), 0.0072), thick: 1.4mm).mat(thread).mirror(x)
+backstitch = stitches(for i in 0..16: seam(B(0.07 + i * 0.03), 0.07 + i * 0.03, 0.14 + 0.5 * drop((i - 10) / 8), 0.0072), thick: 1.4mm).mat(thread).mirror(x).detail(low)
 
 bezel = ((slots(0.012) - slots(-0.002)) & box(1, 2, 0.088).move(0, 0.4, -0.006)).mat(gloss)
 
@@ -79,8 +78,8 @@ bezel = ((slots(0.012) - slots(-0.002)) & box(1, 2, 0.088).move(0, 0.4, -0.006))
 pring(L, x, h, d, k) = for a in range(0, 360, 15): [x, h * soft(cos(a)) * k, d * soft(sin(a)) * k]
 pbody(L, h, w, d) = loft(for t in range(4, 180, 7.2): pring(L, -L * soft(cos(t)), h + w * cos(t) * cos(t), d, soft(sin(t))))
 pcord(L, h, w) = sweep(circle(0.0028, seg: 8), for t in range(0, 360, 8): [L * soft(cos(t)), (h + w * cos(t) * cos(t)) * soft(sin(t)), 0], closed: 1)
-neck   = (pbody(0.135, 0.046, 0.016, 0.034).mat(black) + pcord(0.137, 0.047, 0.016).mat(cord)).move(0, 0.772, 0.066)
-lumbar = (pbody(0.155, 0.078, 0.014, 0.036).mat(black) + pcord(0.157, 0.079, 0.014).mat(cord)).rotate(3, 0, 0).move(0, 0.20, 0.09)
+neck   = (pbody(0.135, 0.046, 0.016, 0.034).mat(black).detail(0.2) + pcord(0.137, 0.047, 0.016).mat(cord).detail(high)).move(0, 0.772, 0.066)
+lumbar = (pbody(0.155, 0.078, 0.014, 0.036).mat(black).detail(0.2) + pcord(0.157, 0.079, 0.014).mat(cord).detail(high)).rotate(3, 0, 0).move(0, 0.20, 0.09)
 neckband = sweep(rect(0.002, 0.05, round: 0.8mm), spline([[0, 0.80, 0.07], [0, 0.85, 0.058], [0, 0.884, 0.024], [0, 0.886, 0.0], [0, 0.868, -0.022], [0, 0.80, -0.033], [0, 0.735, -0.0355], [0, 0.70, -0.034]], 5)).mat(band)
 lumbarband = sweep(rect(0.03, 0.002, round: 0.8mm), spline([[0.12, 0.20, 0.090], [0.166, 0.20, 0.108], [0.205, 0.20, 0.127], [0.226, 0.20, 0.131], [0.246, 0.20, 0.108], [0.2495, 0.20, 0.03], [0.234, 0.20, -0.026], [0.185, 0.20, -0.040], [0, 0.20, -0.0415]], 6)).mat(band).mirror(x)
 
@@ -98,11 +97,11 @@ sring(s, d) = for p in outline(s): [p[0], p[1], d]
 sstrip(s, d, h, u0) = for p in strip(s, h, u0): [p[0], p[1], d]
 smid(p, d, s) = [p[0], p[1] + S(d)[3] - s[3], d]
 sring2(s, d, h) = for p in mid(s[1] - 0.004, s[3], h): smid(p, min(d + 0.2 * abs(p[0]), 0.535), s)
-seatshell = loft(for d in ds: sring(S(d), d)).mat(black)
+seatshell = loft(for d in ds: sring(S(d), d)).mat(black).detail(0.3)
 seatroll  = loft(for i in 0..26: sstrip(S(0.03 + i * 0.02), 0.03 + i * 0.02, 0.011 - 0.006 * drop((i - 15) / 10) - 0.02 * drop((2 - i) / 2), 0.97 * drop((i - 15) / 10))).mat(red).mirror(x)
 seatpad   = loft(for i in 0..57: sring2(S(0.03 + i * 0.0072), 0.03 + i * 0.0072, 0.012 * channel((i % 8) / 8) + 0.0015)).mat(quilt)
 spipe(p, d) = [p[0], p[1], d]
-seatcord  = sweep(circle(0.0032, seg: 8), loop((for d in range(0.07, 0.45, 0.03) + [0.45, 0.47, 0.49, 0.51, 0.525]: spipe(ridge(S(d)), d)) + turn(spipe(ridge(S(0.535)), 0.537), -0.008, 0.004))).mat(cord)
+seatcord  = sweep(circle(0.0032, seg: 8), loop((for d in range(0.07, 0.45, 0.03) + [0.45, 0.47, 0.49, 0.51, 0.525]: spipe(ridge(S(d)), d)) + turn(spipe(ridge(S(0.535)), 0.537), -0.008, 0.004))).mat(cord).detail(high)
 seat = (seatshell + seatroll + seatpad + seatcord).move(0, 0.50, -0.26)
 
 

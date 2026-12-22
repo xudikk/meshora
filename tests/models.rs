@@ -445,3 +445,57 @@ fn loft_joins_hollow_3d_rings_point_to_point() {
     assert!((size[0] - 0.1).abs() < 1e-6 && (size[1] - 1.0).abs() < 1e-6 && (size[2] - 0.06).abs() < 1e-6);
     assert!(err("a = [[0, 0, 0], [1, 0, 0], [0, 0, 1]]\nb = loft([a, a + [[0, 1, 0]]])\nexport b").contains("same number of points"));
 }
+
+#[test]
+fn phone_profile_gives_near_mid_and_far() {
+    let src = "red = leather(#c4161c)\nseat = cushion(0.5, 0.12, 0.5).mat(red)\nleg = cylinder(0.02, 0.4).move(0.2, -0.2, 0.2).mat(metal(#888888)).radial(4)\nlamp = sphere(0.05).move(0, 0.2, 0).mat(neon(#ff2bd6))\nwin = box(0.2, 0.2, 0.005).move(0, 0.3, 0).mat(glass())\nexport seat, leg, lamp, win";
+    let r = build(src, BuildOpts { phone: Some(true), ..BuildOpts::default() });
+    assert!(r.ok, "{}", r.report);
+    let names: Vec<&str> = r.json["lods"].as_array().unwrap().iter().map(|l| l["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["mid", "far"]);
+    let near = glb_json(r.glb.as_ref().unwrap());
+    let far = glb_json(&r.lods[1]);
+    // one mesh; far away everything solid is one palette, the glass stays see-through
+    assert_eq!(near["meshes"].as_array().unwrap().len(), 1);
+    let mats: Vec<&str> = far["materials"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert!(mats.len() == 2 && mats[0] == "palette", "{mats:?}");
+    assert_eq!(far["materials"][1]["alphaMode"], "BLEND");
+    assert!(far["materials"][0]["emissiveTexture"].is_object());
+    assert!(r.lods[1].len() < r.lods[0].len() && r.lods[0].len() < r.glb.unwrap().len());
+    // the script can ask for it too
+    let s = build(&format!("set profile = phone\n{src}"), BuildOpts::default());
+    assert_eq!(s.lods, r.lods);
+}
+
+#[test]
+fn ktx2_textures_are_well_formed() {
+    let r = build("a = box(1, 1, 1).mat(wood())\nexport a", BuildOpts { ktx2: Some(true), ..BuildOpts::default() });
+    let glb = r.glb.unwrap();
+    let j = glb_json(&glb);
+    assert!(j["extensionsRequired"].as_array().unwrap().iter().any(|e| e == "KHR_texture_basisu"));
+    let bin = 20 + u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize + 8;
+    for im in j["images"].as_array().unwrap() {
+        assert_eq!(im["mimeType"], "image/ktx2");
+        let v = &j["bufferViews"][im["bufferView"].as_u64().unwrap() as usize];
+        let (o, n) = (bin + v["byteOffset"].as_u64().unwrap_or(0) as usize, v["byteLength"].as_u64().unwrap() as usize);
+        let k = &glb[o..o + n];
+        assert_eq!(&k[1..7], b"KTX 20");
+        let u = |at: usize| u64::from_le_bytes(k[at..at + 8].try_into().unwrap()) as usize;
+        let levels = u32::from_le_bytes(k[40..44].try_into().unwrap()) as usize;
+        let w = u32::from_le_bytes(k[20..24].try_into().unwrap());
+        assert_eq!(levels as u32, w.ilog2() + 1);
+        // the largest level comes last and ends the file
+        assert_eq!(u(80) + u(88), n);
+    }
+}
+
+#[test]
+fn detail_is_set_per_shape() {
+    let tris = |d: &str| ok(&format!("a = torus(0.2, 0.05){d}\nb = torus(0.2, 0.05).move(1, 0, 0)\nexport a, b"))["parts"].as_array().unwrap().iter().map(|p| p["triangles"].as_u64().unwrap()).collect::<Vec<_>>();
+    let (plain, high, low, full) = (tris(""), tris(".detail(high)"), tris(".detail(low)"), tris(".detail(full)"));
+    assert!(low[0] < plain[0] && plain[0] < high[0] && high[0] < full[0], "{low:?} {plain:?} {high:?} {full:?}");
+    assert!(plain[1] == high[1] && plain[1] == low[1]);
+    // the inner shape's own word stays
+    assert_eq!(tris(".detail(high).detail(low)"), high);
+    assert!(err("a = box(1, 1, 1).detail(huge)\nexport a").contains("low, medium, high"));
+}

@@ -29,6 +29,8 @@ pub struct Stats {
     pub bounds: (V3, V3),
     pub materials: Vec<String>,
     pub bytes: usize,
+    /// draw calls: primitives times the nodes that use them
+    pub draws: usize,
 }
 
 struct Bin {
@@ -290,6 +292,120 @@ pub fn split_parts(scene: &Scene) -> Vec<(String, usize, Vec<&Tri>, u32)> {
     out
 }
 
+/// Stand-in material index for everything drawn from the palette.
+const PALETTE: usize = usize::MAX;
+/// Pixels per palette cell and side: a whole block of every GPU texture format, so
+/// engines that compress textures keep the colours apart.
+const CELL: usize = 4;
+
+#[derive(Default)]
+struct Palette {
+    /// material index -> cell
+    cell: HashMap<usize, usize>,
+    /// cells per row
+    side: usize,
+    /// pixels per row
+    size: usize,
+    base: Vec<[u8; 3]>,
+    orm: Vec<[u8; 3]>,
+    emit: Vec<[u8; 3]>,
+    /// strongest light in the palette (0 = none)
+    glow: f64,
+}
+
+impl Palette {
+    fn uv(&self, mat: usize) -> [f64; 2] {
+        let c = self.cell[&mat];
+        let f = |i: usize| (i as f64 + 0.5) / self.side as f64;
+        [f(c % self.side), f(c / self.side)]
+    }
+}
+
+/// How much a texture set shows a pattern: spread of brightness, roughness and slope (0..1).
+fn pattern(t: &TexSet) -> f64 {
+    let n = t.albedo.len().max(1) as f64;
+    let spread = |f: &dyn Fn(usize) -> f64| {
+        let (mut a, mut b) = (0.0, 0.0);
+        for i in 0..t.albedo.len() {
+            let x = f(i);
+            a += x;
+            b += x * x;
+        }
+        (b / n - (a / n).powi(2)).max(0.0).sqrt() / 255.0
+    };
+    let col = spread(&|i| t.albedo[i].iter().map(|&c| c as f64).sum::<f64>() / 3.0);
+    let rough = spread(&|i| t.orm[i][1] as f64);
+    let slope = spread(&|i| t.normal[i][0] as f64) + spread(&|i| t.normal[i][1] as f64);
+    col.max(rough * 0.5).max(slope)
+}
+
+fn palette(scene: &Scene, mats: &[Material], default_idx: usize, cache: &mut TexCache) -> Palette {
+    let mut p = Palette::default();
+    if scene.flat == 0 {
+        return p;
+    }
+    let mut order: Vec<usize> = scene.nodes.iter().flat_map(|(_, m)| m.tris.iter().map(|t| t.mat.unwrap_or(default_idx))).collect();
+    order.sort();
+    order.dedup();
+    // (material, colour, roughness, metal, light)
+    let mut cells: Vec<(usize, [f64; 3], f64, f64, [f64; 3])> = Vec::new();
+    for mi in order {
+        let m = &mats[mi];
+        if m.is_transparent() {
+            continue;
+        }
+        let (mut c, mut r, mut me) = (m.color, m.rough, m.metal);
+        if m.has_texture() {
+            let t = cache.get(mi, m, scene.texsize);
+            if std::env::var_os("MESHORA_DEBUG").is_some() {
+                eprintln!("  pattern {}: {:.4}", m.name, pattern(t));
+            }
+            if scene.flat == 1 && pattern(t) > if scene.texsize > 256 { FLAT_NEAR } else { FLAT_MID } {
+                continue;
+            }
+            let n = t.albedo.len().max(1) as f64;
+            let mean = |f: &dyn Fn(&[u8; 3]) -> f64, d: &[[u8; 3]]| d.iter().map(f).sum::<f64>() / n;
+            c = [0, 1, 2].map(|k| mean(&|p| material::srgb_to_lin(p[k] as f64 / 255.0), &t.albedo));
+            r = mean(&|p| p[1] as f64 / 255.0, &t.orm);
+            me = mean(&|p| p[2] as f64 / 255.0, &t.orm);
+        }
+        let e = m.emissive();
+        cells.push((mi, c, r, me, e));
+    }
+    if cells.len() < 2 && scene.flat == 1 {
+        return p;
+    }
+    if cells.is_empty() {
+        return p;
+    }
+    p.side = (cells.len() as f64).sqrt().ceil() as usize;
+    p.side = p.side.next_power_of_two();
+    p.size = p.side * CELL;
+    p.glow = cells.iter().flat_map(|c| c.4).fold(0.0, f64::max);
+    let blank = vec![[0u8; 3]; p.size * p.size];
+    (p.base, p.orm, p.emit) = (blank.clone(), blank.clone(), blank);
+    let b8 = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let s8 = |x: f64| b8(material::lin_to_srgb(x));
+    for (i, (mi, c, r, me, e)) in cells.iter().enumerate() {
+        p.cell.insert(*mi, i);
+        for y in 0..CELL {
+            for x in 0..CELL {
+                let at = (i / p.side * CELL + y) * p.size + i % p.side * CELL + x;
+                p.base[at] = c.map(s8);
+                p.orm[at] = [255, b8(*r), b8(*me)];
+                if p.glow > 0.0 {
+                    p.emit[at] = e.map(|v| s8(v / p.glow));
+                }
+            }
+        }
+    }
+    p
+}
+
+/// Textures below this `pattern` look like one flat colour, close up / from a few sizes away.
+const FLAT_NEAR: f64 = 0.012;
+const FLAT_MID: f64 = 0.02;
+
 pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mats = material_table(scene);
     let default_idx = mats.len() - 1;
@@ -331,13 +447,16 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         }
     }
     let tex_for = |mi: usize| if web && area.get(&mi).copied().unwrap_or(0.0) < 0.05 { (texsize / 2).max(64) } else { texsize };
+    // phone copies: opaque materials that show no pattern (or, far away, all of them) become
+    // cells of one small palette texture, so all their triangles are drawn in one call
+    let pal = palette(scene, &mats, default_idx, cache);
     let mut grey_uses: HashMap<u64, usize> = HashMap::new();
     let mut seen_mats: Vec<usize> = scene.nodes.iter().flat_map(|(_, m)| m.tris.iter().map(|t| t.mat.unwrap_or(default_idx))).collect();
     seen_mats.sort();
     seen_mats.dedup();
     // generate every texture set at once, one thread per material
     {
-        let todo: Vec<usize> = seen_mats.iter().copied().filter(|&mi| mats[mi].has_texture() && !cache.sets.contains_key(&mi)).collect();
+        let todo: Vec<usize> = seen_mats.iter().copied().filter(|&mi| !pal.cell.contains_key(&mi) && mats[mi].has_texture() && !cache.sets.contains_key(&mi)).collect();
         #[cfg(not(target_arch = "wasm32"))]
         let made: Vec<(usize, TexSet)> = std::thread::scope(|sc| {
             let hs: Vec<_> = todo.iter().map(|&mi| {
@@ -353,7 +472,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         }
     }
     for &mi in &seen_mats {
-        if mats[mi].has_texture() {
+        if mats[mi].has_texture() && !pal.cell.contains_key(&mi) {
             if let Some((g, _)) = &cache.get(mi, &mats[mi], tex_for(mi)).grey {
                 *grey_uses.entry(hash(g)).or_default() += 1;
             }
@@ -389,6 +508,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         let mut groups: Vec<(usize, Vec<&Tri>)> = Vec::new();
         for &t in mtris {
             let mi = t.mat.unwrap_or(default_idx);
+            let mi = if pal.cell.contains_key(&mi) { PALETTE } else { mi };
             match groups.iter_mut().find(|(i, _)| *i == mi) {
                 Some(g) => g.1.push(t),
                 None => groups.push((mi, vec![t])),
@@ -397,10 +517,34 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         let node = node_names.len();
         let mut any = false;
         for (mi, tris) in groups {
-            let m = &mats[mi];
+            let m = if mi == PALETTE { &mats[default_idx] } else { &mats[mi] };
+            let textured = mi == PALETTE || m.has_texture();
             // material
             let gm = if let Some(&g) = mat_map.get(&mi) {
                 g
+            } else if mi == PALETTE {
+                let mut add = |px: &[[u8; 3]]| {
+                    let bv = w.bin.push(&material::png_rgb(px, pal.size, pal.size), None);
+                    gl_img.push(json!({"bufferView": bv, "mimeType": "image/png"}));
+                    gl_tex.push(json!({"sampler": 1, "source": gl_img.len() - 1}));
+                    gl_tex.len() - 1
+                };
+                let (a, o) = (add(&pal.base), add(&pal.orm));
+                let mut jm = json!({"name": "palette", "pbrMetallicRoughness": {
+                    "metallicFactor": 1.0, "roughnessFactor": 1.0,
+                    "baseColorTexture": {"index": a}, "metallicRoughnessTexture": {"index": o}}});
+                if pal.glow > 0.0 {
+                    jm["emissiveTexture"] = json!({"index": add(&pal.emit)});
+                    let f = pal.glow.min(1.0);
+                    jm["emissiveFactor"] = json!([f, f, f]);
+                    if pal.glow > 1.0 {
+                        add_ext(&mut jm, "KHR_materials_emissive_strength", json!({"emissiveStrength": pal.glow}));
+                    }
+                }
+                gl_mats.push(jm);
+                used_names.push("palette".into());
+                mat_map.insert(mi, gl_mats.len() - 1);
+                gl_mats.len() - 1
             } else {
                 let mut pbr = json!({
                     "baseColorFactor": [m.color[0], m.color[1], m.color[2], m.opacity],
@@ -412,6 +556,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                     let ts = cache.get(mi, m, tex_for(mi)).clone();
                     let q = quality;
                     let bin = &mut w.bin;
+                    let ktx2 = scene.ktx2 && ts.size >= 4;
                     let mut add_raw = |bytes: Vec<u8>, mime: &str| -> usize {
                         // identical maps (same pattern, other color) are stored once
                         if let Some(&t) = img_seen.get(&bytes) {
@@ -419,7 +564,11 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         }
                         let bv = bin.push(&bytes, None);
                         gl_img.push(json!({"bufferView": bv, "mimeType": mime}));
-                        gl_tex.push(json!({"sampler": 0, "source": gl_img.len() - 1}));
+                        gl_tex.push(if mime == "image/ktx2" {
+                            json!({"sampler": 0, "extensions": {"KHR_texture_basisu": {"source": gl_img.len() - 1}}})
+                        } else {
+                            json!({"sampler": 0, "source": gl_img.len() - 1})
+                        });
                         img_seen.insert(bytes, gl_tex.len() - 1);
                         gl_tex.len() - 1
                     };
@@ -428,15 +577,22 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         // tinted photo: one grey image shared by every colour of it
                         Some((g, f)) if grey_uses.get(&hash(g)).copied().unwrap_or(0) >= 2 => {
                             base = *f;
+                            if ktx2 {
+                                let px: Vec<[u8; 3]> = g.iter().map(|&v| [v; 3]).collect();
+                                add_raw(crate::ktx2::encode(&px, ts.size, crate::ktx2::Map::Color), "image/ktx2")
+                            } else {
                             let bytes = if q == 0 { material::png_grey(g, ts.size, ts.size) } else { material::jpeg_grey(g, ts.size, ts.size, q) };
                             add_raw(bytes, if q == 0 { "image/png" } else { "image/jpeg" })
+                            }
                         }
                         _ => {
-                            if q == 0 { add_raw(material::png_rgb(&ts.albedo, ts.size, ts.size), "image/png") } else { add_raw(material::jpeg_rgb(&ts.albedo, ts.size, ts.size, q, false), "image/jpeg") }
+                            if ktx2 { add_raw(crate::ktx2::encode(&ts.albedo, ts.size, crate::ktx2::Map::Color), "image/ktx2") } else if q == 0 { add_raw(material::png_rgb(&ts.albedo, ts.size, ts.size), "image/png") } else { add_raw(material::jpeg_rgb(&ts.albedo, ts.size, ts.size, q, false), "image/jpeg") }
                         }
                     };
-                    let mut add_img = |data: &[[u8; 3]], size: usize, quality: u8, keep: bool| -> usize {
-                        if q == 0 {
+                    let mut add_img = |data: &[[u8; 3]], size: usize, quality: u8, keep: bool, map: crate::ktx2::Map| -> usize {
+                        if ktx2 && size >= 4 {
+                            add_raw(crate::ktx2::encode(data, size, map), "image/ktx2")
+                        } else if q == 0 {
                             add_raw(material::png_rgb(data, size, size), "image/png")
                         } else {
                             add_raw(material::jpeg_rgb(data, size, size, quality, keep), "image/jpeg")
@@ -446,12 +602,12 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                     // normal map full size, no chroma subsampling
 
                     let (orm_px, orm_size) = if q == 0 || ts.size < 128 { (ts.orm.clone(), ts.size) } else { (material::half(&ts.orm, ts.size), ts.size / 2) };
-                    let o = add_img(&orm_px, orm_size, q, true);
+                    let o = add_img(&orm_px, orm_size, q, true, crate::ktx2::Map::Data);
                     // normal map at half size unless quality is high (>= 90) or lossless
                     let n = if q == 0 || q >= 90 || ts.size < 128 {
-                        add_img(&ts.normal, ts.size, if q == 0 { 0 } else { q.saturating_sub(5) }, true)
+                        add_img(&ts.normal, ts.size, if q == 0 { 0 } else { q.saturating_sub(5) }, true, crate::ktx2::Map::Normal)
                     } else {
-                        add_img(&material::renorm(&material::half(&ts.normal, ts.size)), ts.size / 2, q, true)
+                        add_img(&material::renorm(&material::half(&ts.normal, ts.size)), ts.size / 2, q, true, crate::ktx2::Map::Normal)
                     };
                     pbr = json!({
                         "baseColorFactor": [base[0], base[1], base[2], m.opacity],
@@ -474,13 +630,14 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                     }
                 }
                 let glass = matches!(m.kind, Kind::Glass);
-                if glass {
+                // phones: plain see-through blending (light through glass costs a second pass)
+                if glass && scene.flat == 0 {
                     // real glass for viewers that support it: light passes through and refracts.
                     let tr = ((1.0 - m.opacity) / 0.85).clamp(0.0, 1.0);
                     add_ext(&mut jm, "KHR_materials_transmission", json!({"transmissionFactor": tr}));
                     add_ext(&mut jm, "KHR_materials_ior", json!({"ior": 1.5}));
                 }
-                if glass && web {
+                if glass && web && scene.flat == 0 {
                     // three.js: opaque + transmission draws see-through glass with reflections
                     jm["pbrMetallicRoughness"]["baseColorFactor"][3] = json!(1.0);
                     jm["doubleSided"] = json!(true);
@@ -495,7 +652,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                 gl_mats.len() - 1
             };
             // vertices (dedup)
-            let tile = if m.has_texture() { m.size } else { 1.0 };
+            let tile = if mi != PALETTE && m.has_texture() { m.size } else { 1.0 };
             let mut map: HashMap<[i64; 9], u32> = HashMap::new();
             let (mut pos, mut nor, mut uvs, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
             let mut cols: Vec<u8> = Vec::new();
@@ -511,7 +668,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                     continue;
                 }
                 // per-triangle tangent (dP/du) and image-up bitangent (-dP/dv)
-                let tuv: Vec<[f64; 2]> = (0..3).map(|k| t.tex_uv(k, tile)).collect();
+                let tuv: Vec<[f64; 2]> = if mi == PALETTE { vec![pal.uv(t.mat.unwrap_or(default_idx)); 3] } else { (0..3).map(|k| t.tex_uv(k, tile)).collect() };
                 let e1 = t.v[1].p - t.v[0].p;
                 let e2 = t.v[2].p - t.v[0].p;
                 let (du1, dv1, du2, dv2) = (tuv[1][0] - tuv[0][0], tuv[1][1] - tuv[0][1], tuv[2][0] - tuv[0][0], tuv[2][1] - tuv[0][1]);
@@ -531,8 +688,8 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
                         (v.n.x * 1e3).round() as i64,
                         (v.n.y * 1e3).round() as i64,
                         (v.n.z * 1e3).round() as i64,
-                        if m.has_texture() { (uv[0] * 1e4).round() as i64 } else { 0 },
-                        if m.has_texture() { (uv[1] * 1e4).round() as i64 } else { 0 },
+                        if textured { (uv[0] * 1e4).round() as i64 } else { 0 },
+                        if textured { (uv[1] * 1e4).round() as i64 } else { 0 },
                         (v.ao * 255.0).round() as i64,
                     ];
                     let id = *map.entry(key).or_insert_with(|| {
@@ -566,7 +723,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             let nv = pos.len() / 3;
             tri_count += idx.len() / 3;
             vert_count += nv;
-            let tans = if m.has_texture() && scene.tangents {
+            let tans = if mi != PALETTE && textured && scene.tangents {
                 let mut tans: Vec<f32> = Vec::with_capacity(nv * 4);
                 for (k, (tt, bb)) in tan_acc.iter().enumerate() {
                     let n = v3(nor[k * 3] as f64, nor[k * 3 + 1] as f64, nor[k * 3 + 2] as f64);
@@ -583,7 +740,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             } else {
                 None
             };
-            prims.push(Prim { node, gm, textured: m.has_texture(), pos, nor, uvs, cols, dirty, tans, idx, plo, phi });
+            prims.push(Prim { node, gm, textured, pos, nor, uvs, cols, dirty, tans, idx, plo, phi });
             any = true;
         }
         if any {
@@ -617,7 +774,10 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
             }
             let tt = json!({"offset": [ulo[0], ulo[1]], "scale": [uhi[0] - ulo[0], uhi[1] - ulo[1]]});
             let jm = &mut gl_mats[gm];
-            for path in [&["pbrMetallicRoughness", "baseColorTexture"][..], &["pbrMetallicRoughness", "metallicRoughnessTexture"], &["normalTexture"], &["occlusionTexture"]] {
+            for path in [&["pbrMetallicRoughness", "baseColorTexture"][..], &["pbrMetallicRoughness", "metallicRoughnessTexture"], &["normalTexture"], &["occlusionTexture"], &["emissiveTexture"]] {
+                if jm.pointer(&format!("/{}", path.join("/"))).is_none() {
+                    continue;
+                }
                 let mut t = &mut *jm;
                 for k in path {
                     t = &mut t[*k];
@@ -768,6 +928,9 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         doc["textures"] = json!(gl_tex);
         doc["images"] = json!(gl_img);
         doc["samplers"] = json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]);
+        if !pal.cell.is_empty() {
+            doc["samplers"].as_array_mut().unwrap().push(json!({"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}));
+        }
     }
     let mut used = Vec::new();
     collect_ext(&doc, &mut used);
@@ -781,6 +944,9 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         if w.meshopt {
             required.push("EXT_meshopt_compression".into());
         }
+    }
+    if used.iter().any(|e| e == "KHR_texture_basisu") {
+        required.push("KHR_texture_basisu".into());
     }
     if !used.is_empty() {
         used.sort();
@@ -814,7 +980,8 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     out.extend_from_slice(&(bin.data.len() as u32).to_le_bytes());
     out.extend_from_slice(b"BIN\0");
     out.extend_from_slice(&bin.data);
-    let stats = Stats { triangles: tri_count + shared_tris, stored_triangles: tri_count, copies: inst_nodes.len(), vertices: vert_count, bounds: scene_bounds(scene), materials: used_names, bytes: out.len() };
+    let draws = (0..node_names.len()).map(|n| prims.iter().filter(|p| p.node == n).count() * (1 + inst_nodes.iter().filter(|x| x.2 == n).count())).sum();
+    let stats = Stats { draws, triangles: tri_count + shared_tris, stored_triangles: tri_count, copies: inst_nodes.len(), vertices: vert_count, bounds: scene_bounds(scene), materials: used_names, bytes: out.len() };
     (out, stats)
 }
 
@@ -1005,7 +1172,7 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
                     if t.len() < 3 {
                         break;
                     }
-                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat, wrap: [0.0; 2], part: 0, fine: 0.0 };
+                    let mut tri = Tri { v: [vert(t[0] as usize), vert(t[1] as usize), vert(t[2] as usize)], mat, wrap: [0.0; 2], part: 0, fine: 0.0, detail: 0.0 };
                     if nor.is_none() {
                         let f = tri.face_normal();
                         for v in tri.v.iter_mut() {
@@ -1027,5 +1194,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, lods: 0, merge: false, warnings: vec![], part_names: vec![String::new()], split: true, compact: 0.0, instances: Vec::new() })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, lods: 0, phone: false, ktx2: false, flat: 0, merge: false, warnings: vec![], part_names: vec![String::new()], split: true, compact: 0.0, instances: Vec::new() })
 }
