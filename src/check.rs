@@ -72,6 +72,8 @@ struct Part {
     clear: bool,
     volume: f64,
     grid: Grid,
+    /// the joint that carries it (index into Scene::joints)
+    joint: Option<usize>,
 }
 
 /// Triangles bucketed in a 3D grid for nearby-triangle queries.
@@ -285,9 +287,253 @@ fn find(p: &mut [usize], mut x: usize) -> usize {
     x
 }
 
+impl Part {
+    /// The same part somewhere else.
+    fn placed(&self, m: &M4) -> Part {
+        let pos: Vec<V3> = self.pos.iter().map(|p| m.point(*p)).collect();
+        let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut hi = -lo;
+        for p in &pos {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let grid = Grid::new(&pos, &self.faces, lo, hi);
+        Part { name: self.name.clone(), pos, faces: self.faces.clone(), lo, hi, grid, ..*self }
+    }
+    /// How far point p lies under the surface (0 = outside).
+    fn under(&self, p: V3, start: f64, buf: &mut Vec<u32>) -> f64 {
+        if !self.inside(p, buf) {
+            return 0.0;
+        }
+        let most = (self.hi - self.lo).len();
+        let mut r = start;
+        while r < most {
+            if let Some((d, _)) = self.nearest(p, r, buf) {
+                return d;
+            }
+            r *= 3.0;
+        }
+        most
+    }
+}
+
+/// How deep two parts reach into each other (0 = they only touch or are apart).
+fn depth(a: &Part, b: &Part, tol: f64, buf: &mut Vec<u32>) -> f64 {
+    let (l, h) = (a.lo.max(b.lo), a.hi.min(b.hi));
+    if (h - l).x < tol || (h - l).y < tol || (h - l).z < tol {
+        return 0.0;
+    }
+    let mut best = 0.0f64;
+    for (x, y) in [(a, b), (b, a)] {
+        if y.closed {
+            for p in x.pos.iter().step_by((x.pos.len() / 4000).max(1)) {
+                best = best.max(y.under(*p, tol * 2.0, buf));
+            }
+        }
+        // edges that pass through: corners alone miss a post through a panel
+        let mut budget = 60_000usize;
+        for f in &x.faces {
+            for k in 0..3 {
+                let (i, j) = (f[k], f[(k + 1) % 3]);
+                // closed parts list every edge twice
+                if x.closed && i > j {
+                    continue;
+                }
+                let (p, q) = (x.pos[i], x.pos[j]);
+                let (el, eh) = (p.min(q), p.max(q));
+                if eh.x < l.x || eh.y < l.y || eh.z < l.z || el.x > h.x || el.y > h.y || el.z > h.z || budget == 0 {
+                    continue;
+                }
+                budget -= 1;
+                y.grid.near(el, eh, buf);
+                let mut cuts: Vec<f64> = Vec::new();
+                for &i in buf.iter() {
+                    let (ta, tb, tc) = y.tri(i);
+                    if seg_hits(p, q, ta, tb, tc) {
+                        let n = (tb - ta).cross(tc - ta).norm();
+                        let (dp, dq) = ((p - ta).dot(n), (q - ta).dot(n));
+                        if !y.closed {
+                            best = best.max(dp.abs().min(dq.abs()));
+                        } else if (dp - dq).abs() > 1e-12 {
+                            cuts.push(dp / (dp - dq));
+                        }
+                    }
+                }
+                if cuts.is_empty() {
+                    continue;
+                }
+                cuts.extend([0.0, 1.0]);
+                cuts.sort_by(f64::total_cmp);
+                for w in cuts.windows(2) {
+                    if w[1] - w[0] > 1e-9 {
+                        best = best.max(y.under(p.lerp(q, (w[0] + w[1]) * 0.5), tol * 2.0, buf));
+                    }
+                }
+            }
+        }
+    }
+    // moving apart by the smallest side of the shared box always separates them; for open
+    // surfaces (no inside) the edge test alone would say far too much
+    best.min((h - l).x).min((h - l).y).min((h - l).z)
+}
+
+/// Play every clip and look for moving parts that end up inside something they were not
+/// inside of as built.
+struct Moves<'a> {
+    scene: &'a Scene,
+    parts: &'a [Part],
+    parents: Vec<Option<usize>>,
+    tol: f64,
+    /// depth of a pair as built (hinge pins and runners overlap on purpose)
+    rest: HashMap<(usize, usize), f64>,
+    buf: Vec<u32>,
+}
+
+impl Moves<'_> {
+    fn carried_by(&self, part: usize, joint: usize) -> bool {
+        std::iter::successors(self.parts[part].joint, |&k| self.parents[k]).any(|k| k == joint)
+    }
+
+    /// Deepest new overlap of what `joint` carries when the joints have these values:
+    /// (depth, part, what it is in).
+    fn clash(&mut self, joint: usize, value: &dyn Fn(usize) -> f64) -> Option<(f64, usize, usize)> {
+        let mats = crate::motion::matrices(self.scene, value);
+        let still = M4::identity();
+        let place = |i: usize| self.parts[i].joint.map_or(still, |j| mats[j]);
+        let same = |a: &M4, b: &M4| a.m.iter().flatten().zip(b.m.iter().flatten()).all(|(x, y)| (x - y).abs() < 1e-12);
+        let mine: Vec<usize> = (0..self.parts.len()).filter(|&i| self.carried_by(i, joint)).collect();
+        let boxes: Vec<(V3, V3)> = (0..self.parts.len()).map(|i| {
+            let (m, p) = (place(i), &self.parts[i]);
+            let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+            let mut hi = -lo;
+            for q in &p.pos {
+                let q = m.point(*q);
+                lo = lo.min(q);
+                hi = hi.max(q);
+            }
+            (lo, hi)
+        }).collect();
+        let mut best: Option<(f64, usize, usize)> = None;
+        let mut made: HashMap<usize, Part> = HashMap::new();
+        for &i in &mine {
+            for k in 0..self.parts.len() {
+                if mine.contains(&k) || same(&place(i), &place(k)) {
+                    continue;
+                }
+                let gap = (boxes[i].1.min(boxes[k].1)) - (boxes[i].0.max(boxes[k].0));
+                if gap.x < self.tol || gap.y < self.tol || gap.z < self.tol {
+                    continue;
+                }
+                for n in [i, k] {
+                    if !same(&place(n), &still) && !made.contains_key(&n) {
+                        made.insert(n, self.parts[n].placed(&place(n)));
+                    }
+                }
+                let (a, b) = (made.get(&i).unwrap_or(&self.parts[i]), made.get(&k).unwrap_or(&self.parts[k]));
+                let d = depth(a, b, self.tol, &mut self.buf);
+                if d <= self.tol || best.is_some_and(|x| x.0 >= d) {
+                    continue;
+                }
+                let rest = match self.rest.get(&(i, k)) {
+                    Some(&r) => r,
+                    None => {
+                        let r = depth(&self.parts[i], &self.parts[k], self.tol, &mut self.buf);
+                        self.rest.insert((i, k), r);
+                        r
+                    }
+                };
+                if d > rest + self.tol {
+                    best = Some((d, i, k));
+                }
+            }
+        }
+        best
+    }
+}
+
+fn check_moves(scene: &Scene, parts: &[Part], tol: f64, rep: &mut Report) {
+    use crate::motion::{self, num, Kind};
+    if scene.joints.is_empty() {
+        return;
+    }
+    let names = motion::labels(scene);
+    let mut mv = Moves { scene, parts, parents: motion::parents(scene), tol, rest: HashMap::new(), buf: Vec::new() };
+    for (j, jt) in scene.joints.iter().enumerate() {
+        // a hinge line far from the part is nearly always a point in the wrong place
+        let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut hi = -lo;
+        for i in (0..parts.len()).filter(|&i| mv.carried_by(i, j)) {
+            lo = lo.min(parts[i].lo);
+            hi = hi.max(parts[i].hi);
+        }
+        if jt.kind != Kind::Slide && lo.x.is_finite() {
+            let off = (lo - jt.at).max(jt.at - hi).max(V3::ZERO);
+            // along the axis it does not matter
+            let off = (off - jt.axis * off.dot(jt.axis)).len();
+            if off > (hi - lo).len() * 0.5 {
+                rep.notes.push(format!("'{}' turns around a point {} away from it (line {}); a point in {} is where the hinge is at that moment, before later moves", names[j], len_text(off), jt.line, jt.kind.method()));
+            }
+        }
+        if parts.len() < 2 || parts.iter().map(|p| p.faces.len()).sum::<usize>() > 600_000 {
+            continue;
+        }
+        // everything in the same clip moves at the same time
+        let at = |t: f64| move |k: usize| if scene.joints[k].clip == jt.clip { scene.joints[k].value(t) } else { 0.0 };
+        let steps: Vec<f64> = match jt.kind {
+            Kind::Spin => [22.5, 45.0, 90.0, 135.0].iter().map(|a| a / jt.to.abs()).filter(|&t| t <= 1.0).collect(),
+            // the start only counts when it is not the shape as built
+            _ => [1.0, 0.0, 0.5, 0.25, 0.75].into_iter().filter(|&t| t > 0.0 || jt.from != 0.0).collect(),
+        };
+        let Some((t, (d, part, other))) = steps.iter().find_map(|&t| mv.clash(j, &at(t)).map(|c| (t, c))) else { continue };
+        let hit = parts[other].joint.map_or(&parts[other].name, |k| &names[k]);
+        // in the way is something that moves in another clip (a door before a drawer)
+        let first = std::iter::successors(parts[other].joint, |&k| mv.parents[k]).map(|k| &scene.joints[k].clip).find(|c| **c != jt.clip);
+        if let Some(c) = first {
+            let opened = |t: f64| move |k: usize| if scene.joints[k].clip == *c { scene.joints[k].value(1.0) } else { at(t)(k) };
+            if steps.iter().all(|&t| mv.clash(j, &opened(t)).is_none()) {
+                rep.notes.push(format!("clip '{}' needs clip '{c}' first: '{}' would hit '{}'", jt.clip, names[j], hit));
+                continue;
+            }
+        }
+        let v = jt.value(t);
+        let inside = if parts[part].name == names[j] { String::new() } else { format!(" (its part '{}')", parts[part].name) };
+        let mut msg = format!("'{}'{inside} goes {} into '{}' ", names[j], len_text(d), hit);
+        // alone, with only this value changed: what would be free?
+        let free = |mv: &mut Moves, v: f64| {
+            let base = at(t);
+            mv.clash(j, &|k| if k == j { v } else { base(k) }).is_none()
+        };
+        let part_way = (1..16).take_while(|&k| free(&mut mv, v * k as f64 / 16.0)).last().map(|k| v * k as f64 / 16.0);
+        match jt.kind {
+            Kind::Hinge => {
+                let end = if v < 0.0 || (v == 0.0 && jt.to < 0.0) { jt.from.min(jt.to) } else { jt.from.max(jt.to) };
+                let opt = if end == jt.to { "to" } else { "from" };
+                msg.push_str(&if v == end { format!("at the end of clip '{}' ({opt}: {})", jt.clip, num(end)) } else { format!("on the way in clip '{}' (at {} of {} degrees)", jt.clip, num(v), num(end)) });
+                let other_way = jt.from == 0.0 && [1.0, 0.5, 0.25, 0.75].iter().all(|k| free(&mut mv, -jt.to * k));
+                msg.push_str(&match (other_way, part_way) {
+                    (true, _) => format!("; the other way is free: to: {}", num(-jt.to)),
+                    (_, Some(a)) => format!("; it is free up to {0} degrees ({opt}: {0})", num(a.trunc())),
+                    _ => "; it hits as soon as it moves, so check the hinge line or leave a gap".into(),
+                });
+            }
+            Kind::Slide => {
+                let whole = jt.axis.len();
+                msg.push_str(&if t == 1.0 { format!("at the end of clip '{}'", jt.clip) } else { format!("on the way in clip '{}' (after {} of {})", jt.clip, len_text(whole * t), len_text(whole)) });
+                msg.push_str(&match part_way {
+                    Some(a) => format!("; it is free for the first {}", len_text(whole * a)),
+                    None => "; it hits as soon as it moves, so check the direction or leave a gap".into(),
+                });
+            }
+            Kind::Spin => msg.push_str(&format!("while it turns in clip '{}' (at {} degrees); check its center (at:) and axis, or leave more room", jt.clip, num(v.abs()))),
+        }
+        rep.problems.push(msg);
+    }
+}
+
 /// Check a built scene (call before hidden faces are removed and parts are merged).
 pub fn check(scene: &Scene) -> Report {
     let raw: Vec<(String, Vec<&Tri>)> = crate::glb::split_parts(scene).into_iter().map(|(n, _, t, _)| (n, t)).collect();
+    let own = crate::motion::owners(scene);
     let mut parts: Vec<Part> = Vec::new();
     for (name, tris) in raw {
         let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
@@ -338,7 +584,7 @@ pub fn check(scene: &Scene) -> Report {
         let flipped = flipped_normals * 5 > tris.len();
         let see = tris.iter().filter(|t| t.mat.and_then(|m| scene.materials.get(m)).map(|m| m.opacity < 0.95 || matches!(m.kind, crate::material::Kind::Glass)).unwrap_or(false)).count();
         let clear = see * 2 > tris.len();
-        parts.push(Part { name, pos, faces, lo, hi, closed, open, flipped, clear, volume, grid });
+        parts.push(Part { name, pos, faces, lo, hi, closed, open, flipped, clear, volume, grid, joint: tris.first().and_then(|t| own.get(&t.part)).copied() });
     }
     let mut rep = Report { problems: Vec::new(), notes: Vec::new(), parts: parts.len(), closed: parts.iter().filter(|p| p.closed).count() };
     if parts.is_empty() {
@@ -532,6 +778,8 @@ pub fn check(scene: &Scene) -> Report {
             rep.problems.push(format!("{} more groups of parts float", loose.len() - 6));
         }
     }
+
+    check_moves(scene, &parts, tol, &mut rep);
 
     // 3D printing and units
     let open: Vec<&Part> = parts.iter().filter(|p| !p.closed).collect();

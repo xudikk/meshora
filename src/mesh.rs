@@ -71,6 +71,8 @@ pub struct Mesh {
     pub tris: Vec<Tri>,
     /// what the mesh is made of as basic shapes (for blend); empty when unknown
     pub pieces: Vec<crate::sdf::Piece>,
+    /// moving parts inside this mesh (.hinge, .slide, .spin); inner ones come first
+    pub joints: Vec<crate::motion::Joint>,
 }
 
 /// Axis index from a name.
@@ -102,7 +104,7 @@ pub fn box_uv(p: V3, n: V3, grain: usize) -> [f64; 2] {
 
 impl Mesh {
     pub fn new() -> Mesh {
-        Mesh { tris: Vec::new(), pieces: Vec::new() }
+        Mesh { tris: Vec::new(), pieces: Vec::new(), joints: Vec::new() }
     }
     pub fn push(&mut self, a: Vertex, b: Vertex, c: Vertex) {
         let t = Tri { v: [a, b, c], mat: None, wrap: [0.0; 2], part: 0, fine: 0.0, detail: 0.0 };
@@ -123,6 +125,7 @@ impl Mesh {
     pub fn merge(&mut self, o: &Mesh) {
         self.tris.extend(o.tris.iter().cloned());
         self.pieces.extend(o.pieces.iter().cloned());
+        self.joints.extend(o.joints.iter().cloned());
     }
     pub fn transformed(&self, m: &M4) -> Mesh {
         let flip = m.det3() < 0.0;
@@ -141,7 +144,7 @@ impl Mesh {
                 Tri { v, mat: t.mat, wrap: t.wrap, part: t.part, fine: t.fine, detail: t.detail }
             })
             .collect();
-        Mesh { tris, pieces: self.pieces.iter().map(|p| p.transformed(m)).collect() }
+        Mesh { tris, pieces: self.pieces.iter().map(|p| p.transformed(m)).collect(), joints: self.joints.iter().map(|j| j.transformed(m)).collect() }
     }
     pub fn bounds(&self) -> (V3, V3) {
         let mut lo = v3(f64::INFINITY, f64::INFINITY, f64::INFINITY);

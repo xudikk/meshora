@@ -192,6 +192,30 @@ pub fn drop_small(m: &mut Mesh, size: f64) {
     });
 }
 
+/// `remove_hidden` for a model with moving parts: a face stays when only something that moves
+/// separately covers it (the cabinet behind a closed door), because it shows once that opens.
+pub fn remove_hidden_moving(nodes: &mut [(String, Mesh)], mats: &[Material], own: &HashMap<u32, usize>) -> usize {
+    if own.is_empty() {
+        return remove_hidden(nodes, mats);
+    }
+    let mut groups: std::collections::BTreeMap<usize, Vec<(usize, Mesh)>> = Default::default();
+    for (ni, (_, m)) in nodes.iter_mut().enumerate() {
+        let tris = std::mem::take(&mut m.tris);
+        for (j, g) in crate::motion::split_mesh(Mesh { tris, ..Mesh::new() }, own) {
+            groups.entry(j.map_or(0, |j| j + 1)).or_default().push((ni, g));
+        }
+    }
+    let mut removed = 0;
+    for (_, g) in groups {
+        let (at, mut sub): (Vec<usize>, Vec<(String, Mesh)>) = g.into_iter().map(|(ni, m)| (ni, (String::new(), m))).unzip();
+        removed += remove_hidden(&mut sub, mats);
+        for (ni, (_, m)) in at.into_iter().zip(sub) {
+            nodes[ni].1.tris.extend(m.tris);
+        }
+    }
+    removed
+}
+
 /// Remove triangles whose whole face is buried inside another closed, opaque part
 /// (the back of a coin set into a counter, the underside of a top resting on a body).
 /// Returns the number of triangles removed.

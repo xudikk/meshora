@@ -3,6 +3,7 @@
 //! smaller with distance, and the far copy has no pictures at all: every material becomes
 //! one flat colour in a tiny shared palette, drawn in one call.
 use crate::lang::Scene;
+use crate::motion;
 use crate::mesh::Mesh;
 use crate::optimize;
 
@@ -32,24 +33,44 @@ pub const LEVELS: [Level; 3] = [
     Level { name: "far", ratio: 0.10, min: 600, err: 0.010, drop: 0.02, from: 9.0, tex: 64, flat: 2 },
 ];
 
-/// The scene as one joined mesh, thinned out for a level.
+/// The scene as one joined mesh, thinned out for a level. Each moving part stays a mesh of
+/// its own, so its clips work in every copy.
 pub fn level(scene: &Scene, l: &Level) -> Scene {
     let mut s = scene.clone_shallow();
     let mut all = Mesh::new();
     for (_, m) in s.nodes.drain(..) {
         all.tris.extend(m.tris);
     }
+    let mut own = motion::owners(scene);
     for t in all.tris.iter_mut() {
-        t.part = 0;
+        t.part = own.get(&t.part).map_or(0, |&j| scene.joints[j].parts[0]);
+    }
+    if !own.is_empty() {
+        for j in s.joints.iter_mut() {
+            j.parts.truncate(1);
+        }
+        own = motion::owners(&s);
+        s.split = false;
     }
     if l.ratio < 1.0 && !all.tris.is_empty() {
         let (lo, hi) = all.bounds();
         let diag = (hi - lo).len().max(1e-6);
         let before = all.tris.len() as f64;
-        optimize::drop_small(&mut all, l.drop * diag);
+        if own.is_empty() {
+            optimize::drop_small(&mut all, l.drop * diag);
+        } else {
+            let mut kept = Mesh::new();
+            for (j, mut g) in motion::split_mesh(all, &own) {
+                let whole = if j.is_some() { g.clone() } else { Mesh::new() };
+                optimize::drop_small(&mut g, l.drop * diag);
+                // a small moving part (a key, a knob) is not left out: its clip needs it
+                kept.tris.extend(if g.tris.is_empty() { whole.tris } else { g.tris });
+            }
+            all = kept;
+        }
         // the budget counts from the full model, so dropped pieces leave room for the rest
         let ratio = ((before * l.ratio).max(l.min as f64) / all.tris.len().max(1) as f64).min(1.0);
-        all = optimize::simplify(&all, ratio, diag * l.err);
+        all = motion::simplify(&all, &own, ratio, diag * l.err);
     }
     s.nodes.push((scene.name.clone(), all));
     s.instances = Vec::new();

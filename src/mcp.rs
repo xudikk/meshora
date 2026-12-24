@@ -16,6 +16,7 @@ fn tools() -> Value {
                 "save": {"type": "string", "description": "path of the .glb to write; omit to only preview"},
                 "view": {"type": "string", "enum": ["iso", "front", "side", "back", "top", "grid"], "description": "camera, default iso"},
                 "image": {"type": "boolean", "description": "return the PNG preview, default true"},
+                "pose": {"type": "string", "description": "show moving parts (.hinge, .slide, .spin) in this pose in the image: clip name and 0 to 1, e.g. open or open:0.5,spin:0.1; the .glb keeps the closed pose and its clips"},
                 "profile": {"type": "string", "enum": ["full", "web", "phone", "phone-web"], "description": "web: smaller file for three.js (needs MeshoptDecoder); phone: also saves name.mid.glb and name.far.glb, few draw calls (phone-web: the same for three.js); full: Godot, Blender, any viewer (default)"},
                 "ktx2": {"type": "boolean", "description": "KTX2 textures: 3 to 8 times less graphics memory (three.js needs KTX2Loader)"},
                 "merge": {"type": "boolean", "description": "join all parts into one mesh: one draw call per material (best for many copies)"},
@@ -31,7 +32,8 @@ fn tools() -> Value {
             "description": "Check a Meshora script before saving: lists parts that float, sit in the same place, hide inside others or go below the floor, each with the move that fixes it, plus 3D-printing notes, and returns front, side, top and iso views in one image. The meshora tool also prints these problems; use this one to look at the model from all sides.",
             "inputSchema": {"type": "object", "properties": {
                 "script": {"type": "string"},
-                "image": {"type": "boolean", "description": "return the 4-view image, default true"}
+                "image": {"type": "boolean", "description": "return the 4-view image, default true"},
+                "pose": {"type": "string", "description": "show moving parts in this pose, e.g. open or open:0.5"}
             }, "required": ["script"]}
         },
         {
@@ -64,7 +66,7 @@ fn call(name: &str, args: &Value) -> Value {
         "meshora_check" => {
             let script = args["script"].as_str().unwrap_or("").to_string();
             let want_png = args["image"].as_bool().unwrap_or(true);
-            let r = build(&script, BuildOpts { glb: false, preview: want_png, grid: true, width: 1000, height: 750, ..BuildOpts::default() });
+            let r = build(&script, BuildOpts { glb: false, preview: want_png, grid: true, width: 1000, height: 750, pose: args["pose"].as_str().map(String::from), ..BuildOpts::default() });
             if !r.ok {
                 return text(r.report, true);
             }
@@ -100,6 +102,7 @@ fn call(name: &str, args: &Value) -> Value {
                     stl: save.is_some() && args["stl"].as_bool().unwrap_or(false),
                     threemf: save.is_some() && args["3mf"].as_bool().unwrap_or(false),
                     check: true,
+                    pose: args["pose"].as_str().map(String::from),
                 },
             );
             if !r.ok {

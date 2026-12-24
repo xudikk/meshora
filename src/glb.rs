@@ -253,11 +253,13 @@ fn scene_bounds(scene: &Scene) -> (V3, V3) {
 /// mirrored pair, otherwise _1, _2, ...
 pub fn split_parts(scene: &Scene) -> Vec<(String, usize, Vec<&Tri>, u32)> {
     let mut out = Vec::new();
+    // joined parts: what moves on its own is still kept apart, one mesh per joint
+    let own = if scene.split { HashMap::new() } else { crate::motion::owners(scene) };
     for (si, (name, mesh)) in scene.nodes.iter().enumerate() {
         let mut order: Vec<u32> = Vec::new();
         let mut by: HashMap<u32, Vec<&Tri>> = HashMap::new();
         for t in &mesh.tris {
-            let id = if scene.split { t.part } else { 0 };
+            let id = if scene.split { t.part } else { own.get(&t.part).map_or(0, |&j| scene.joints[j].parts[0]) };
             by.entry(id).or_insert_with(|| {
                 order.push(id);
                 Vec::new()
@@ -268,7 +270,10 @@ pub fn split_parts(scene: &Scene) -> Vec<(String, usize, Vec<&Tri>, u32)> {
             continue;
         }
         let base = |id: u32| -> String {
-            let n = scene.part_names.get(id as usize).cloned().unwrap_or_default();
+            let n = match own.get(&id) {
+                Some(&j) => scene.joints[j].name.clone(),
+                None => scene.part_names.get(id as usize).cloned().unwrap_or_default(),
+            };
             if n.is_empty() { name.clone() } else { n }
         };
         let centre: HashMap<u32, f64> = by.iter().map(|(&id, ts)| (id, ts.iter().map(|t| (t.v[0].p.x + t.v[1].p.x + t.v[2].p.x) / 3.0).sum::<f64>() / ts.len().max(1) as f64)).collect();
@@ -406,6 +411,44 @@ fn palette(scene: &Scene, mats: &[Material], default_idx: usize, cache: &mut Tex
 const FLAT_NEAR: f64 = 0.012;
 const FLAT_MID: f64 = 0.02;
 
+/// One glTF animation per clip. Turns are rotation keys and slides translation keys on the
+/// pivot nodes; parts with the same timing share one time track.
+fn animations(scene: &Scene, joint_node: &[Option<usize>], parents: &[Option<usize>], w: &mut Writer, accessors: &mut Vec<J>) -> Vec<J> {
+    let mut out = Vec::new();
+    let mut tracks: Vec<(Vec<f32>, usize)> = Vec::new();
+    for clip in crate::motion::clips(scene) {
+        let (mut channels, mut samplers) = (Vec::new(), Vec::new());
+        for (j, jt) in scene.joints.iter().enumerate().filter(|(_, x)| x.clip == clip) {
+            let Some(node) = joint_node[j] else { continue };
+            let (times, values, path) = if jt.kind == crate::motion::Kind::Slide {
+                let a = jt.at - parents[j].map_or(V3::ZERO, |p| scene.joints[p].at);
+                let b = a + jt.axis;
+                (vec![0.0, jt.time as f32], [a, b].iter().flat_map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect::<Vec<f32>>(), "translation")
+            } else {
+                let (t, q) = jt.turn_keys();
+                (t, q.concat(), "rotation")
+            };
+            let input = match tracks.iter().find(|(t, _)| *t == times) {
+                Some((_, a)) => *a,
+                None => {
+                    let view = w.bin.push(&f32s(&times), None);
+                    accessors.push(json!({"bufferView": view, "componentType": 5126, "count": times.len(), "type": "SCALAR", "min": [times[0]], "max": [times[times.len() - 1]]}));
+                    tracks.push((times.clone(), accessors.len() - 1));
+                    accessors.len() - 1
+                }
+            };
+            let view = w.bin.push(&f32s(&values), None);
+            accessors.push(json!({"bufferView": view, "componentType": 5126, "count": times.len(), "type": if path == "rotation" { "VEC4" } else { "VEC3" }}));
+            samplers.push(json!({"input": input, "output": accessors.len() - 1, "interpolation": "LINEAR"}));
+            channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": path}}));
+        }
+        if !channels.is_empty() {
+            out.push(json!({"name": clip, "channels": channels, "samplers": samplers}));
+        }
+    }
+    out
+}
+
 pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mats = material_table(scene);
     let default_idx = mats.len() - 1;
@@ -495,15 +538,42 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
     let mut node_tris: Vec<usize> = Vec::new();
     // (name, scene node, source node, transform)
     let mut inst_nodes: Vec<(String, usize, usize, M4)> = Vec::new();
+    // moving parts: their vertices are measured from the pivot, which gets a node of its own
+    let own = crate::motion::owners(scene);
+    let joint_names = crate::motion::labels(scene);
+    let joint_of = |tris: &[&Tri]| tris.first().and_then(|t| own.get(&t.part)).copied();
+    let pivot = |j: Option<usize>| j.map_or(V3::ZERO, |j| scene.joints[j].at);
+    let mut node_joint: Vec<Option<usize>> = Vec::new();
+    let mut inst_joint: Vec<Option<usize>> = Vec::new();
 
     // pass 1: materials and per-primitive vertex data
     for (name, si, mtris, pid) in &items {
+        let joint = joint_of(mtris);
+        let name = &match joint {
+            Some(j) if joint_names[j] == *name => format!("{name}_mesh"),
+            _ => name.clone(),
+        };
         if let Some(&(src, m)) = inst.get(pid) {
             if let Some(&sn) = node_of_part.get(&src) {
+                let m = if own.is_empty() { m } else { M4::translate(pivot(node_joint[sn])).then(m).then(M4::translate(-pivot(joint))) };
                 inst_nodes.push((name.clone(), *si, sn, m));
+                inst_joint.push(joint);
                 continue;
             }
         }
+        let local: Vec<Tri> = match joint {
+            Some(_) => {
+                let o = pivot(joint);
+                mtris.iter().map(|&t| {
+                    let mut t = t.clone();
+                    t.v.iter_mut().for_each(|v| v.p = v.p - o);
+                    t
+                }).collect()
+            }
+            None => Vec::new(),
+        };
+        let shifted: Vec<&Tri> = local.iter().collect();
+        let mtris = if joint.is_some() { &shifted } else { mtris };
         let tris_before = tri_count;
         let mut groups: Vec<(usize, Vec<&Tri>)> = Vec::new();
         for &t in mtris {
@@ -746,6 +816,7 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         if any {
             node_names.push(name.clone());
             node_group.push(*si);
+            node_joint.push(joint);
             node_tris.push(tri_count - tris_before);
             if *pid != u32::MAX {
                 node_of_part.insert(*pid, node_names.len() - 1);
@@ -896,14 +967,37 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         let t = m.mul(node_q[*sn]);
         let r = &t.m;
         let mat = [r[0][0], r[1][0], r[2][0], 0.0, r[0][1], r[1][1], r[2][1], 0.0, r[0][2], r[1][2], r[2][2], 0.0, r[0][3], r[1][3], r[2][3], 1.0];
-        nodes.push(json!({"name": name, "mesh": *sn, "matrix": mat}));
+        let id = M4::identity().m;
+        let still = !own.is_empty() && (0..3).all(|a| (0..4).all(|b| (r[a][b] - id[a][b]).abs() < 1e-9));
+        nodes.push(if still { json!({"name": name, "mesh": *sn}) } else { json!({"name": name, "mesh": *sn, "matrix": mat}) });
         node_group.push(*si);
         shared_tris += node_tris[*sn];
     }
+    // one node per moving part, at its pivot, holding its meshes and the joints it carries
+    node_joint.extend(inst_joint);
+    let mut joint_node: Vec<Option<usize>> = vec![None; scene.joints.len()];
+    let parents = crate::motion::parents(scene);
+    let mut top: Vec<usize> = (0..node_group.len()).filter(|&k| node_joint[k].is_none()).collect();
+    for (j, jt) in scene.joints.iter().enumerate() {
+        let mut kids: Vec<usize> = (0..node_joint.len()).filter(|&k| node_joint[k] == Some(j)).collect();
+        kids.extend((0..j).filter(|&k| parents[k] == Some(j)).filter_map(|k| joint_node[k]));
+        let Some(&first) = kids.first() else { continue };
+        let t = jt.at - pivot(parents[j]);
+        let group = node_group[first];
+        nodes.push(json!({"name": joint_names[j], "translation": [t.x, t.y, t.z], "children": kids, "extras": crate::motion::extras(jt)}));
+        joint_node[j] = Some(nodes.len() - 1);
+        node_group.push(group);
+        // its place in node_joint: not a mesh of any joint
+        node_joint.push(None);
+        if parents[j].is_none() {
+            top.push(nodes.len() - 1);
+        }
+    }
+    let animations = animations(scene, &joint_node, &parents, &mut w, &mut accessors);
     let mut children: Vec<usize> = Vec::new();
     for (si, (gname, _)) in scene.nodes.iter().enumerate() {
-        let mine: Vec<usize> = (0..node_group.len()).filter(|&k| node_group[k] == si).collect();
-        if split_groups[si] && !mine.is_empty() {
+        let mine: Vec<usize> = top.iter().copied().filter(|&k| node_group[k] == si).collect();
+        if (if own.is_empty() { split_groups[si] } else { mine.len() > 1 }) && !mine.is_empty() {
             nodes.push(json!({"name": gname, "children": mine}));
             children.push(nodes.len() - 1);
         } else {
@@ -924,6 +1018,9 @@ pub fn export(scene: &Scene, cache: &mut TexCache) -> (Vec<u8>, Stats) {
         "bufferViews": bin.views,
         "buffers": [{"byteLength": 0}],
     });
+    if !animations.is_empty() {
+        doc["animations"] = json!(animations);
+    }
     if !gl_tex.is_empty() {
         doc["textures"] = json!(gl_tex);
         doc["images"] = json!(gl_img);
@@ -1194,5 +1291,5 @@ pub fn import(bytes: &[u8]) -> Result<Scene, String> {
             }
         }
     }
-    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, lods: 0, phone: false, ktx2: false, flat: 0, merge: false, warnings: vec![], part_names: vec![String::new()], split: true, compact: 0.0, instances: Vec::new() })
+    Ok(Scene { name: "imported".into(), nodes: nodes_out, materials, texsize: 512, quality: 85, dirt: 0.0, tangents: false, web: false, meshopt: true, cull: false, lods: 0, phone: false, ktx2: false, flat: 0, merge: false, warnings: vec![], part_names: vec![String::new()], split: true, compact: 0.0, instances: Vec::new(), joints: Vec::new() })
 }

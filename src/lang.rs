@@ -29,7 +29,7 @@ impl std::fmt::Display for Error {
     }
 }
 
-fn err<T>(pos: (usize, usize), msg: impl Into<String>) -> Result<T, Error> {
+pub(crate) fn err<T>(pos: (usize, usize), msg: impl Into<String>) -> Result<T, Error> {
     Err(Error { line: pos.0, col: pos.1, msg: msg.into() })
 }
 
@@ -560,7 +560,7 @@ pub enum Value {
 }
 
 impl Value {
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             Value::Num(_) => "a number",
             Value::Str(_) => "a string",
@@ -613,6 +613,8 @@ pub struct Scene {
     /// parts written as a second node that reuses another part's mesh:
     /// (copy part, source part, source-to-copy transform)
     pub instances: Vec<(u32, u32, crate::math::M4)>,
+    /// moving parts (.hinge, .slide, .spin) of all nodes, inner ones before the ones that carry them
+    pub joints: Vec<crate::motion::Joint>,
 }
 
 impl Scene {
@@ -639,6 +641,7 @@ impl Scene {
             split: self.split,
             compact: self.compact,
             instances: self.instances.clone(),
+            joints: self.joints.clone(),
         }
     }
 }
@@ -666,6 +669,8 @@ struct Ctx {
     funcs: HashMap<String, Rc<FuncDef>>,
     /// how many of them are running inside each other (stops endless recursion)
     depth: usize,
+    /// moving parts made so far (ids start at 1)
+    joint_count: u32,
 }
 
 struct FuncDef {
@@ -756,9 +761,12 @@ pub const METHODS: &[(&str, &str)] = &[
     (".center()", "move so the bounding box is centered on the origin"),
     (".fillet(r, edges: all, detail: auto)", "round every edge (outside edges and inside corners) of basic shapes, their cuts (a - b) and gears by r; like blend, made as one smooth closed surface. edges: top | bottom | left | right | front | back (edges of that face, also rims of holes in it), x | y | z (straight edges along that axis), or a list like [top, y]: only those outside edges are rounded, the rest stay sharp"),
     (".chamfer(c, edges: all)", "cut the edges flat at 45 degrees, c wide on each face; same edges: choices as .fillet; works on boxes, cylinders, tubes, extrusions, gears and their cuts; edges not picked stay sharp"),
+    (".hinge(at, to: degrees, axis: y, from: 0, clip: open, time: 1)", "moving part that turns between two limits: doors, lids, levers. at = the hinge line: a side of the shape (left, right, top, bottom, front, back), two of them ([back, bottom]) or a point [x, y, z]; axis = its direction. Positive degrees turn counter-clockwise seen from the + end of the axis: a front door hinged left opens with to: -110, hinged right with to: 110, a lid hinged at the back (axis: x) with to: -100"),
+    (".slide(x, y, z, clip: open, time: 1)", "moving part that slides that far from where it is built: drawers, trays, sliding doors, buttons"),
+    (".spin(axis, at: center, turns: 1, clip: spin, time: 1)", "moving part that keeps turning around x, y or z through its center (or the point at:): wheels, fans, gears; time = seconds for the whole clip, turns: -1 turns the other way"),
 ];
 
-fn suggest(name: &str, options: &[&str]) -> String {
+pub(crate) fn suggest(name: &str, options: &[&str]) -> String {
     // an option that holds the typed letters in order (rnd -> round) wins a tie
     let subseq = |o: &str| {
         let mut it = o.chars();
@@ -801,7 +809,7 @@ const FN_NAMES: &[&str] = &[
 ];
 const METHOD_NAMES: &[&str] = &[
     "move", "at", "rotate", "scale", "mirror", "flip", "array", "radial", "mat", "paint", "grain", "smooth", "flat", "cut", "join", "keep",
-    "ground", "center", "subdivide", "blend", "fillet", "chamfer", "bevel", "detail",
+    "ground", "center", "subdivide", "blend", "fillet", "chamfer", "bevel", "detail", "hinge", "slide", "spin",
 ];
 
 /// How to call a built-in shape (shown with its errors) and how many values it takes in order.
@@ -990,30 +998,30 @@ fn edge_picks(v: Option<Value>, at: (usize, usize), what: &str) -> Result<Option
 }
 
 /// Evaluated call arguments with positional + named lookup.
-struct Args {
-    pos: Vec<Value>,
-    named: Vec<(String, Value)>,
-    at: (usize, usize),
+pub(crate) struct Args {
+    pub(crate) pos: Vec<Value>,
+    pub(crate) named: Vec<(String, Value)>,
+    pub(crate) at: (usize, usize),
     fname: String,
     used: Vec<bool>,
 }
 
 impl Args {
-    fn get(&mut self, idx: usize, name: &str) -> Option<Value> {
+    pub(crate) fn get(&mut self, idx: usize, name: &str) -> Option<Value> {
         if let Some(i) = self.named.iter().position(|(n, _)| n == name) {
             self.used[i] = true;
             return Some(self.named[i].1.clone());
         }
         self.pos.get(idx).cloned()
     }
-    fn num(&mut self, idx: usize, name: &str) -> Result<f64, Error> {
+    pub(crate) fn num(&mut self, idx: usize, name: &str) -> Result<f64, Error> {
         match self.get(idx, name) {
             Some(Value::Num(n)) => Ok(n),
             Some(v) => err(self.at, format!("{}: '{name}' must be a number, got {}", self.fname, v.kind())),
             None => err(self.at, format!("{}: missing '{name}'", self.fname)),
         }
     }
-    fn num_or(&mut self, idx: usize, name: &str, d: f64) -> Result<f64, Error> {
+    pub(crate) fn num_or(&mut self, idx: usize, name: &str, d: f64) -> Result<f64, Error> {
         match self.get(idx, name) {
             Some(Value::Num(n)) => Ok(n),
             Some(v) => err(self.at, format!("{}: '{name}' must be a number, got {}", self.fname, v.kind())),
@@ -1027,7 +1035,7 @@ impl Args {
         }
         Ok(v)
     }
-    fn check_named(&self, allowed: &[&str]) -> Result<(), Error> {
+    pub(crate) fn check_named(&self, allowed: &[&str]) -> Result<(), Error> {
         for (n, _) in &self.named {
             if !allowed.contains(&n.as_str()) {
                 return err(self.at, format!("{}: unknown option '{n}'. Valid: {}.{}", self.fname, allowed.join(", "), suggest(n, allowed)));
@@ -1110,16 +1118,67 @@ impl Ctx {
             };
             t.part = id;
         }
+        if !m.joints.is_empty() {
+            let mut ids: HashMap<u32, u32> = HashMap::new();
+            for j in m.joints.iter_mut() {
+                self.joint_count += 1;
+                ids.insert(j.id, self.joint_count);
+                j.id = self.joint_count;
+                j.parts = j.parts.iter().filter_map(|p| map.get(p).copied()).collect();
+            }
+            for j in m.joints.iter_mut() {
+                j.parent = j.parent.and_then(|p| ids.get(&p).copied());
+            }
+        }
         m
+    }
+
+    /// `a + b`. The same moving shape used twice becomes two moving parts.
+    fn add(&mut self, a: &mut Mesh, b: &Mesh) {
+        if b.joints.iter().any(|j| a.joints.iter().any(|k| k.id == j.id)) {
+            let c = self.copy_parts(b.clone());
+            a.merge(&c);
+        } else {
+            a.merge(b);
+        }
+    }
+
+    /// Cuts, blends and bends make one new surface, so what moves on its own must come later.
+    fn no_joints(&self, m: &Mesh, at: (usize, usize), what: &str) -> Result<(), Error> {
+        match m.joints.first() {
+            None => Ok(()),
+            Some(j) => err(at, format!("{what}: this shape already has a moving part ({} on line {}), which would be lost. Shape it first, then add .{}(...) at the end", j.kind.method(), j.line, j.kind.method())),
+        }
+    }
+
+    /// Make the shape a moving part. Moving parts already inside it are carried along.
+    fn joint(&mut self, m: &Mesh, mut j: crate::motion::Joint) -> Mesh {
+        let mut r = self.copy_parts(m.clone());
+        self.joint_count += 1;
+        j.id = self.joint_count;
+        let inner: std::collections::HashSet<u32> = r.joints.iter().flat_map(|k| k.parts.iter().copied()).collect();
+        for t in &r.tris {
+            if !inner.contains(&t.part) && !j.parts.contains(&t.part) {
+                j.parts.push(t.part);
+            }
+        }
+        for k in r.joints.iter_mut().filter(|k| k.parent.is_none()) {
+            k.parent = Some(j.id);
+        }
+        r.joints.push(j);
+        r
     }
 
     /// Parts that have no name yet take the name of the variable (or export item) they are given.
     fn name_parts(&mut self, m: Rc<Mesh>, name: &str) -> Rc<Mesh> {
-        if !m.tris.iter().any(|t| self.parts[t.part as usize].is_empty()) {
+        if !m.tris.iter().any(|t| self.parts[t.part as usize].is_empty()) && !m.joints.iter().any(|j| j.name.is_empty()) {
             return m;
         }
         let mut map: HashMap<u32, u32> = HashMap::new();
         let mut out = (*m).clone();
+        for j in out.joints.iter_mut().filter(|j| j.name.is_empty()) {
+            j.name = name.to_string();
+        }
         for t in out.tris.iter_mut() {
             if !self.parts[t.part as usize].is_empty() {
                 continue;
@@ -1133,6 +1192,9 @@ impl Ctx {
                 }
             };
             t.part = id;
+        }
+        for p in out.joints.iter_mut().flat_map(|j| j.parts.iter_mut()) {
+            *p = map.get(p).copied().unwrap_or(*p);
         }
         Rc::new(out)
     }
@@ -1264,7 +1326,11 @@ impl Ctx {
             }
             Expr::Method(obj, name, args) => {
                 let o = self.eval(obj)?;
-                let a = self.eval_args(name, args, n.pos)?;
+                let a = if matches!(name.as_str(), "hinge" | "slide" | "spin") {
+                    self.eval_args(name, &self.plain_names(args), n.pos)?
+                } else {
+                    self.eval_args(name, args, n.pos)?
+                };
                 self.method(o, name, a)
             }
         }
@@ -1330,6 +1396,24 @@ impl Ctx {
         res
     }
 
+    /// Arguments of a moving part: `top`, `x` or a clip name stay plain words even when the
+    /// script has a shape or material of that name (`top = box(...)` is common).
+    fn plain_names(&self, args: &[Arg]) -> Vec<Arg> {
+        let plain = |n: &Node| match &n.e {
+            Expr::Ident(id) if matches!(self.vars.get(id), Some(Value::Mesh(_) | Value::Mat(_))) => Node { e: Expr::Str(id.clone()), pos: n.pos },
+            _ => n.clone(),
+        };
+        args.iter()
+            .map(|a| {
+                let val = match &a.val.e {
+                    Expr::List(l) => Node { e: Expr::List(l.iter().map(plain).collect()), pos: a.val.pos },
+                    _ => plain(&a.val),
+                };
+                Arg { name: a.name.clone(), val }
+            })
+            .collect()
+    }
+
     fn eval_args(&mut self, name: &str, args: &[Arg], at: (usize, usize)) -> Result<Args, Error> {
         let mut pos = Vec::new();
         let mut named = Vec::new();
@@ -1386,10 +1470,11 @@ impl Ctx {
                 Ok(Value::Mesh(Rc::new(match op {
                     '+' => {
                         let mut m = (*ma).clone();
-                        m.merge(&mb);
+                        self.add(&mut m, &mb);
                         m
                     }
                     _ => {
+                        self.no_joints(&ma, at, if op == '-' { "cut (a - b)" } else { "overlap (a & b)" })?;
                         let mut r = if op == '-' { csg::subtract(&ma, &mb) } else { csg::intersect(&ma, &mb) };
                         if op == '-' {
                             r.pieces = cut_pieces(&ma, &mb);
@@ -1938,10 +2023,12 @@ impl Ctx {
                         None => (*m).clone(),
                         Some(prev) => {
                             if name == "union" {
+                                self.no_joints(&prev, at, "union")?;
+                                self.no_joints(&m, at, "union")?;
                                 csg::union(&prev, &m)
                             } else {
                                 let mut p = prev;
-                                p.merge(&m);
+                                self.add(&mut p, &m);
                                 p
                             }
                         }
@@ -2027,6 +2114,7 @@ impl Ctx {
         let mut add: Vec<Piece> = Vec::new();
         let mut rest = Mesh::new();
         for m in &parts {
+            self.no_joints(m, at, "blend")?;
             let (p, r) = melt_pieces(m);
             add.extend(p);
             rest.merge(&r);
@@ -2135,6 +2223,9 @@ impl Ctx {
         }
         let m = self.want_mesh(obj, at, &format!(".{name}"))?;
         let out = |m: Mesh| Ok(Value::Mesh(Rc::new(m)));
+        if matches!(name, "bend" | "taper" | "wrinkle" | "subdivide" | "subd" | "cut" | "subtract" | "join" | "keep" | "intersect" | "blend" | "melt" | "fillet" | "chamfer" | "bevel") {
+            self.no_joints(&m, at, &format!(".{name}"))?;
+        }
         match name {
             "move" | "at" | "translate" => {
                 a.check_named(&["x", "y", "z"])?;
@@ -2380,7 +2471,7 @@ impl Ctx {
                 if chamfer || picks.as_ref().map(|p| !p.is_empty()).unwrap_or(false) {
                     return out(self.edge_treat(&m, r, picks.unwrap_or_default(), chamfer, cell, at)?);
                 }
-                let src = Mesh { tris: Vec::new(), pieces: m.pieces.iter().map(|p| round_piece(p, r)).collect() };
+                let src = Mesh { pieces: m.pieces.iter().map(|p| round_piece(p, r)).collect(), ..Mesh::new() };
                 let mut res = self.blend_tol(vec![Rc::new(src)], Vec::new(), r, r, cell, at, 0.05)?;
                 // the rounded copy belongs to the same part and keeps its material
                 let part = m.tris.first().map(|t| t.part).unwrap_or(0);
@@ -2416,6 +2507,10 @@ impl Ctx {
                 r.tris.iter_mut().filter(|t| t.detail == 0.0).for_each(|t| t.detail = d);
                 out(r)
             }
+            "hinge" | "slide" | "spin" => {
+                let j = crate::motion::parse(name, &mut a, &m)?;
+                out(self.joint(&m, j))
+            }
             "ground" => {
                 let (lo, _) = m.bounds();
                 out(m.transformed(&M4::translate(v3(0.0, -lo.y, 0.0))))
@@ -2424,6 +2519,7 @@ impl Ctx {
                 let (lo, hi) = m.bounds();
                 out(m.transformed(&M4::translate(-(lo + hi) * 0.5)))
             }
+            "animate" | "animation" | "anim" | "joint" | "pivot" | "open" | "turn" | "axis" => err(at, format!("unknown method '.{name}'. Moving parts: .hinge(left, to: -110) turns (doors, lids), .slide(0, 0, 0.3) pulls out (drawers), .spin(x) goes round (wheels, fans)")),
             _ => err(at, format!("unknown method '.{name}'.{}", suggest(name, METHOD_NAMES))),
         }
     }
@@ -2433,7 +2529,7 @@ pub fn run(src: &str) -> Result<Scene, Error> {
     let toks = lex(src)?;
     let mut p = Parser { toks, i: 0 };
     let prog = p.program()?;
-    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, phone: false, ktx2: false, merge: false, warnings: Vec::new(), parts: vec![String::new()], split: true, compact: 2.0, funcs: HashMap::new(), depth: 0 };
+    let mut cx = Ctx { vars: HashMap::new(), materials: Vec::new(), texsize: 512, quality: 85, name: "model".into(), dirt: 0.6, tangents: false, web: false, meshopt: true, cull: true, lods: 0, phone: false, ktx2: false, merge: false, warnings: Vec::new(), parts: vec![String::new()], split: true, compact: 2.0, funcs: HashMap::new(), depth: 0, joint_count: 0 };
     let mut nodes: Vec<(String, Mesh)> = Vec::new();
     let mut last_mesh: Option<String> = None;
     for (st, pos) in prog {
@@ -2538,7 +2634,10 @@ pub fn run(src: &str) -> Result<Scene, Error> {
                     if m.tris.is_empty() {
                         cx.warnings.push(format!("line {}: '{name}' is empty (a cut may have removed everything)", e.pos.0));
                     }
-                    nodes.push((name, (*m).clone()));
+                    // the same moving shape exported twice: two moving parts
+                    let known = |j: &crate::motion::Joint| nodes.iter().any(|(_, n): &(String, Mesh)| n.joints.iter().any(|k| k.id == j.id));
+                    let m = if m.joints.iter().any(known) { cx.copy_parts((*m).clone()) } else { (*m).clone() };
+                    nodes.push((name, m));
                 }
             }
         }
@@ -2559,5 +2658,6 @@ pub fn run(src: &str) -> Result<Scene, Error> {
             cx.warnings.push(format!("'{n}' has parts without a material (they export as plain grey); use .mat(...)"));
         }
     }
-    Ok(Scene { name: cx.name, nodes, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, lods: cx.lods, phone: cx.phone, ktx2: cx.ktx2, flat: 0, merge: cx.merge, warnings: cx.warnings, part_names: cx.parts, split: cx.split, compact: cx.compact, instances: Vec::new() })
+    let joints = nodes.iter().flat_map(|(_, m)| m.joints.iter().cloned()).collect();
+    Ok(Scene { name: cx.name, nodes, joints, materials: cx.materials, texsize: cx.texsize, quality: cx.quality, dirt: cx.dirt, tangents: cx.tangents, web: cx.web, meshopt: cx.meshopt, cull: cx.cull, lods: cx.lods, phone: cx.phone, ktx2: cx.ktx2, flat: 0, merge: cx.merge, warnings: cx.warnings, part_names: cx.parts, split: cx.split, compact: cx.compact, instances: Vec::new() })
 }

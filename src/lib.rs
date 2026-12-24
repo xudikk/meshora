@@ -22,6 +22,7 @@ pub mod material;
 pub mod math;
 pub mod mcp;
 pub mod mesh;
+pub mod motion;
 pub mod mech;
 pub mod meshopt;
 pub mod noise;
@@ -85,11 +86,14 @@ pub struct BuildOpts {
     pub threemf: bool,
     /// run the self-check (floating, overlapping, hidden parts, floor, holes)
     pub check: bool,
+    /// show moving parts in this pose in the preview: `open` (end of that clip),
+    /// `open:0.5` (half way), `open:0.5,spin:0.1`; the files stay as built
+    pub pose: Option<String>,
 }
 
 impl Default for BuildOpts {
     fn default() -> Self {
-        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, phone: None, ktx2: None, merge: None, svg: false, step: false, stl: false, threemf: false, check: true }
+        BuildOpts { glb: true, preview: false, grid: false, view: render::View::Iso, width: 1024, height: 768, ssaa: 2, angles: None, lods: None, web: None, phone: None, ktx2: None, merge: None, svg: false, step: false, stl: false, threemf: false, check: true, pose: None }
     }
 }
 
@@ -103,7 +107,12 @@ pub fn build(src: &str, o: BuildOpts) -> BuildResult {
     {
         let src = src.to_string();
         let h = std::thread::Builder::new().stack_size(512 << 20).spawn(move || build_inner(&src, &o)).unwrap();
-    h.join().unwrap_or_else(|_| BuildResult {
+        h.join().unwrap_or_else(|_| failed("internal error while building (please report the script)".into(), 0, 0, "internal error"))
+    }
+}
+
+fn failed(report: String, line: usize, col: usize, message: &str) -> BuildResult {
+    BuildResult {
         glb: None,
         lods: Vec::new(),
         png: None,
@@ -111,10 +120,9 @@ pub fn build(src: &str, o: BuildOpts) -> BuildResult {
         step: None,
         stl: None,
         threemf: None,
-        report: "internal error while building (please report the script)".into(),
+        report,
         ok: false,
-        json: serde_json::json!({"ok": false, "error": {"line": 0, "col": 0, "message": "internal error"}}),
-    })
+        json: serde_json::json!({"ok": false, "error": {"line": line, "col": col, "message": message}}),
     }
 }
 
@@ -123,19 +131,12 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     let mut scene = match lang::run(src) {
         Ok(s) => s,
         Err(e) => {
-            return BuildResult {
-                glb: None,
-                lods: Vec::new(),
-                png: None,
-                svg: None,
-                step: None,
-                stl: None,
-                threemf: None,
-                report: format!("error: {e}\n"),
-                ok: false,
-                json: serde_json::json!({"ok": false, "error": {"line": e.line, "col": e.col, "message": e.msg}}),
-            }
+            return failed(format!("error: {e}\n"), e.line, e.col, &e.msg);
         }
+    };
+    let pose = match o.pose.as_deref().map(|p| motion::parse_pose(&scene, p)).transpose() {
+        Ok(p) => p,
+        Err(e) => return failed(format!("error: {e}\n"), 0, 0, &e),
     };
     let ms_script = t0.ms();
     if let Some(w) = o.web {
@@ -162,7 +163,11 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     let ms_compact = tk.ms();
     // dirt is baked on the final (compacted) corners: same look, a third of the rays
     let tb = Clock::start();
-    bake::bake(&mut scene.nodes, &mut scene.materials, scene.dirt);
+    let own = motion::owners(&scene);
+    let par = motion::parents(&scene);
+    let spins = |j: usize| std::iter::successors(Some(j), |&k| par[k]).any(|k| scene.joints[k].kind == motion::Kind::Spin);
+    let moving = own.iter().map(|(&p, &j)| (p, (j as u32 + 1, spins(j)))).collect();
+    bake::bake_moving(&mut scene.nodes, &mut scene.materials, scene.dirt, &moving);
     let ms_bake = tb.ms();
     let tc = Clock::start();
     let checked = if o.check { Some(check::check(&scene)) } else { None };
@@ -183,9 +188,10 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
             threemf = Some(cad::threemf(&cad));
         }
     }
-    let hidden = if scene.cull { optimize::remove_hidden(&mut scene.nodes, &scene.materials) } else { 0 };
+    let hidden = if scene.cull { optimize::remove_hidden_moving(&mut scene.nodes, &scene.materials, &own) } else { 0 };
     if scene.merge && !scene.phone {
-        // one mesh for real: the exporter must not take the parts apart again
+        // one mesh for real: the exporter must not take the parts apart again (moving parts
+        // still get a mesh each, or they could not move)
         scene.split = false;
         let mut all = mesh::Mesh::new();
         for (_, m) in scene.nodes.drain(..) {
@@ -216,6 +222,11 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
         scene.nodes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "),
         if st.materials.is_empty() { "-".into() } else { st.materials.join(", ") },
     ));
+    if !scene.joints.is_empty() {
+        report.push_str(&motion::report(&scene));
+        js["clips"] = serde_json::json!(motion::clips(&scene));
+        js["moving"] = motion::json(&scene);
+    }
     js["triangles"] = serde_json::json!(st.triangles);
     js["stored_triangles"] = serde_json::json!(st.stored_triangles);
     js["vertices"] = serde_json::json!(st.vertices);
@@ -246,7 +257,7 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
             let (ratio, err) = [(0.5, 0.002), (0.25, 0.006), (0.12, 0.015)][level - 1];
             let mut ls = scene.clone_shallow();
             for (_, m) in ls.nodes.iter_mut() {
-                *m = optimize::simplify(m, ratio, diag * err);
+                *m = motion::simplify(m, &own, ratio, diag * err);
             }
             ls.texsize = (scene.texsize >> level).max(64);
             let mut lc = glb::TexCache::default();
@@ -277,10 +288,12 @@ fn build_inner(src: &str, o: &BuildOpts) -> BuildResult {
     }
     let mut png = None;
     if o.preview {
+        let shown = pose.map(|p| motion::posed(&scene, &p));
+        let scene = shown.as_ref().unwrap_or(&scene);
         let img = if o.grid {
-            render::render_grid(&scene, &mut cache, o.width, o.height, o.ssaa)
+            render::render_grid(scene, &mut cache, o.width, o.height, o.ssaa)
         } else {
-            render::render(&scene, &mut cache, &render::Opts { width: o.width, height: o.height, view: o.view, ssaa: o.ssaa, ground: true, angles: o.angles })
+            render::render(scene, &mut cache, &render::Opts { width: o.width, height: o.height, view: o.view, ssaa: o.ssaa, ground: true, angles: o.angles })
         };
         png = Some(img.png());
     }

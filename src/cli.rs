@@ -26,12 +26,14 @@ usage:
                 [--svg drawing.svg] [--step part.step]   technical drawing / CAD file (mm)
                 [--stl part.stl] [--3mf part.3mf]       3D printing files (mm, Z up)
                 [--png out.png]   same as --preview
-  meshora check <script.meshora | -> [--json] [--preview views.png] [--no-image]
+                [--pose open:0.5] show moving parts in this pose in the preview: clip name and
+                0 (start) to 1 (end, default), several with commas: open,spin:0.1
+  meshora check <script.meshora | -> [--json] [--preview views.png] [--no-image] [--pose open]
                 self-check: stats, then parts that float, overlap exactly, hide inside others
                 or go below the floor (each with the fix), 3D-printing notes; writes a
                 front/side/top/iso image (default <script>.check.png)
   (use - to read the script from stdin; --json prints one machine-readable line)
-  meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid]
+  meshora render <model.glb|script.meshora> -o out.png [--view ...] [--grid] [--pose open]
   meshora docs [--short]                   language reference (--short: one-screen cheat sheet)
   meshora library [name] [-o file.meshora] ready models (furniture, cars, street, shop, electronics):
                 list them, or print / save the script of one to build or change
@@ -88,6 +90,7 @@ pub fn run(args: Vec<String>) {
             "--full" => o.web = Some(false),
             "--merge" => o.merge = Some(true),
             "--lod" => o.lods = Some(val().parse().unwrap_or(2)),
+            "--pose" => o.pose = Some(val()),
             "--json" => json_out = true,
             "--short" => short = true,
             "--no-image" => no_image = true,
@@ -154,7 +157,7 @@ pub fn run(args: Vec<String>) {
             let path = input.unwrap_or_else(|| usage());
             let src = read(&path);
             let img = if no_image { None } else { Some(preview.clone().unwrap_or_else(|| if path == "-" { "model.check.png".into() } else { Path::new(&path).with_extension("check.png").display().to_string() })) };
-            let r = build(&src, BuildOpts { glb: false, preview: img.is_some(), grid: true, width: 1200, height: 900, ..BuildOpts::default() });
+            let r = build(&src, BuildOpts { glb: false, preview: img.is_some(), grid: true, width: 1200, height: 900, pose: o.pose.clone(), ..BuildOpts::default() });
             let mut js = r.json.clone();
             if let (Some(p), Some(png)) = (&img, &r.png) {
                 write(Path::new(p), png);
@@ -174,6 +177,9 @@ pub fn run(args: Vec<String>) {
             let path = input.unwrap_or_else(|| usage());
             let src = read(&path);
             o.preview = preview.is_some();
+            if o.pose.is_some() && !o.preview {
+                eprintln!("note: --pose only changes the picture; add --preview out.png (the .glb is always written as built, with its clips)");
+            }
             o.svg = svg_out.is_some();
             o.step = step_out.is_some();
             o.stl = stl_out.is_some();
@@ -231,6 +237,10 @@ pub fn run(args: Vec<String>) {
         "render" => {
             let path = input.unwrap_or_else(|| usage());
             let out = out.unwrap_or_else(|| usage());
+            if path.ends_with(".glb") && o.pose.is_some() {
+                eprintln!("error: --pose needs the script; a .glb is drawn as built");
+                std::process::exit(1);
+            }
             let scene = if path.ends_with(".glb") {
                 glb::import(&std::fs::read(&path).unwrap_or_else(|e| {
                     eprintln!("cannot read {path}: {e}");
@@ -241,8 +251,16 @@ pub fn run(args: Vec<String>) {
                     std::process::exit(1)
                 })
             } else {
-                match lang::run(&read(&path)) {
-                    Ok(s) => s,
+                let posed = lang::run(&read(&path)).map(|s| match &o.pose {
+                    Some(p) => crate::motion::parse_pose(&s, p).map(|p| crate::motion::posed(&s, &p)),
+                    None => Ok(s),
+                });
+                match posed {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(1)
+                    }
                     Err(e) => {
                         eprintln!("error: {e}");
                         std::process::exit(1)
