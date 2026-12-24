@@ -1,0 +1,51 @@
+// Small pickup truck with wheels that spin, doors and a tailgate that open, 4.0 m long, front at +Z.
+// Clips: spin (one turn of all wheels), open (both doors), tailgate. WR = wheel radius, AX = axles.
+set name = "pickup_truck"
+paintc = metal(#b5402c, rough: 0.3)
+black  = plastic(#17181a, rough: 0.6)
+trim   = plastic(#2b2d30, rough: 0.5)
+alu    = metal(#c3c6cb, rough: 0.28)
+rub    = rubber(#161618)
+window = glass(#a9c4cc, opacity: 0.35)
+lampw  = neon(#fff6dc, glow: 0.8)
+lampr  = plastic(#b01216, rough: 0.15)
+WR = 0.34
+AX = [1.25, -1.20]
+
+// painted hull: side outline (z, y) pushed across the width, turned to face +Z
+side(pts, w, r) = extrude(pts, w, round: r).rotate(0, -90, 0)
+wells = for z in AX: cylinder(WR + 0.06, 0.32).rotate(0, 0, 90).move(0.76, WR, z).mirror(x)
+low   = side([[-1.98, 0.38], [1.90, 0.38], [1.98, 0.55], [1.95, 0.86], [0.85, 0.98], [-1.98, 0.98]], 1.70, 3cm)
+bed   = box(1.46, 0.60, 1.42).move(0, 0.90, -1.23) + box(1.46, 0.50, 0.20).move(0, 0.85, -1.95)
+hole  = box(3, 0.56, 0.98).move(0, 0.71, 0.25) - box(1.44, 2, 2).move(0, 0.7, 0.2)
+foot  = box(1.38, 0.70, 1.02).move(0, 0.85, 0.24)
+hull  = (low - wells - bed - hole - foot).mat(paintc)
+tubs  = box(0.18, 0.42, 0.86, round: 2cm).move(0.655, 0.59, AX[1]).mat(trim).mirror(x)
+cabin = (side([[-0.46, 0.96], [0.90, 0.96], [0.42, 1.52], [-0.38, 1.52]], 1.56, 3cm)
+  - side([[-0.40, 0.80], [0.80, 0.80], [0.38, 1.46], [-0.33, 1.46]], 1.44, 0)
+  - side([[-0.27, 1.00], [0.71, 1.00], [0.36, 1.43], [-0.27, 1.43]], 2.0, 0)
+  - box(1.30, 0.40, 1.2).move(0, 1.22, 0.75) - box(1.20, 0.34, 0.4).move(0, 1.22, -0.4)).mat(paintc)
+shield = box(1.36, 0.70, 0.008).rotate(-40.6, 0, 0).move(0, 1.225, 0.655).mat(window) + box(1.24, 0.38, 0.008).move(0, 1.22, -0.42).mat(window)
+seats = (box(0.52, 0.14, 0.46, round: 4cm).move(0.34, 0.66, 0.16) + box(0.50, 0.62, 0.13, round: 4cm).rotate(-12, 0, 0).move(0.34, 0.98, -0.14)).mat(fabric(#33363b)).mirror(x)
+base  = box(0.40, 0.16, 0.36).move(0.34, 0.51, 0.16).mat(black).mirror(x)
+dash  = box(1.36, 0.16, 0.20, round: 3cm).move(0, 0.92, 0.64).mat(black)
+wheelring = torus(0.17, 0.014).rotate(-65, 0, 0).move(0.34, 1.02, 0.44).mat(black) + rod([0.34, 1.02, 0.44], [0.34, 0.93, 0.62], 0.02).mat(black)
+front = box(1.10, 0.16, 0.04, round: 1cm).move(0, 0.68, 1.965).mat(black) + box(1.72, 0.14, 0.12, round: 3cm).move(0, 0.46, 1.98).mat(trim) + box(1.72, 0.12, 0.10, round: 3cm).move(0, 0.44, -2.0).mat(trim)
+lamps = box(0.24, 0.13, 0.05, round: 1cm).move(0.68, 0.70, 1.96).mat(lampw).mirror(x) + box(0.09, 0.24, 0.03, round: 8mm).move(0.785, 0.78, -1.975).mat(lampr).mirror(x)
+
+// wheel: built at the origin with its axle along x, so it spins around x
+tyre  = (lathe([[0, -0.09], [0.20, -0.09], [0.30, -0.105], [WR, -0.08], [WR, 0.08], [0.30, 0.105], [0.20, 0.09], [0, 0.09]], seg: 40) - cylinder(0.205, 0.4, seg: 40)).mat(rub)
+rim   = tube(0.215, 0.17, 0.02).mat(alu) + cylinder(0.05, 0.10).move(0, 0.03, 0).mat(alu) + (for a in range(0, 360, 72): box(0.17, 0.03, 0.06, round: 6mm).move(0.12, 0.06, 0).rotate(0, a, 0)).mat(alu)
+wheel = (tyre + rim).rotate(0, 0, -90).spin(x)
+wheels = for z in AX: wheel.move(0.76, WR, z).mirror(x)
+axles = for z in AX: rod([-0.75, WR, z], [0.75, WR, z], 0.03).mat(black)
+
+// doors hang at their front edge; .mirror(x) makes the other one open its own way
+skin  = box(0.10, 0.55, 0.97, round: 1cm).move(0.795, 0.71, 0.25).mat(paintc)
+grip  = box(0.02, 0.025, 0.14, round: 6mm).move(0.852, 0.86, -0.10).mat(black)
+mirrorarm = box(0.14, 0.12, 0.05, round: 2cm).move(0.90, 1.03, 0.64).mat(black) + rod([0.80, 0.95, 0.64], [0.88, 1.02, 0.64], 0.012).mat(black)
+door  = (skin + grip + mirrorarm).hinge([0.845, 0.71, 0.735], to: -65)
+doors = door.mirror(x)
+gate  = (box(1.44, 0.44, 0.05, round: 1cm).move(0, 0.82, -1.95).mat(paintc) + box(0.20, 0.03, 0.02).move(0, 0.95, -1.98).mat(black)).hinge([bottom, back], to: -90, axis: x, clip: tailgate)
+
+export hull, tubs, cabin, shield, seats, base, dash, wheelring, front, lamps, wheels, axles, doors, gate

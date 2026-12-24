@@ -1,0 +1,31 @@
+// Kitchen fridge with two doors that open, 0.70 x 1.80 x 0.66 m: shelves, door bins, a sliding crisper box.
+// Clips: open (both doors), pull (the box). In a game turn the nodes door and freezer yourself.
+set name = "cabinet"
+white = plastic(#e9ebec, rough: 0.35)
+inner = plastic(#f7f8f8, rough: 0.5)
+seal  = rubber(#8d9195)
+alu   = metal(#b9bcc0, rough: 0.3)
+glassy = glass(#d8ecf2, opacity: 0.35)
+box_m = glass(#cfe3ea, opacity: 0.5)
+dark  = plastic(#26282a, rough: 0.6)
+
+// body: a shell with a fridge space below and a freezer space above
+shell = (box(0.70, 1.74, 0.58, round: 1cm) - box(0.60, 1.08, 0.54).move(0, -0.27, 0.06) - box(0.60, 0.46, 0.54).move(0, 0.57, 0.06)).move(0, 0.93, 0).mat(white)
+feet  = cylinder(0.025, 0.07).move(0.28, 0.035, 0.22).mat(dark).mirror(x).mirror(z)
+shelves = for y in [0.50, 0.76, 1.00]: box(0.602, 0.008, 0.44).move(0, y, -0.02).mat(glassy)
+rack  = box(0.602, 0.008, 0.44).move(0, 1.50, -0.02).mat(glassy)
+
+// crisper box: pulls out, once the door is open
+crisper = ((box(0.56, 0.20, 0.42, round: 8mm) - box(0.54, 0.20, 0.40).move(0, 0.02, 0)).mat(box_m)
+  + box(0.20, 0.02, 0.02, round: 5mm).move(0, 0.07, 0.215).mat(alu)).move(0, 0.225, 0).slide(0, 0, 0.30, clip: pull)
+
+// a door: panel, seal, inner bins, handle. Built closed, hinged on its left side
+panel(h, bins) = box(0.70, h, 0.05, round: 1cm).move(0, 0, 0.325).mat(white)
+  + (box(0.62, h - 0.06, 0.01) - box(0.58, h - 0.10, 0.03)).move(0, 0, 0.295).mat(seal)
+  + (for y in bins: (box(0.50, 0.09, 0.09, round: 6mm) - box(0.48, 0.09, 0.07).move(0, 0.01, 0)).move(0, y, 0.257)).mat(inner)
+  + rod([0.29, -h * 0.28, 0.39], [0.29, h * 0.28, 0.39], 0.010).mat(alu)
+  + (for s in [-1, 1]: rod([0.29, s * h * 0.25, 0.345], [0.29, s * h * 0.25, 0.39], 0.007)).mat(alu)
+door    = panel(1.17, [-0.10, 0.28]).move(0, 0.655, 0).hinge([left, front], to: -135)
+freezer = panel(0.545, [-0.12]).move(0, 1.5225, 0).hinge([left, front], to: -135)
+
+export shell, feet, shelves, rack, crisper, door, freezer
