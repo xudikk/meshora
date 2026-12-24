@@ -131,12 +131,67 @@ plate = (box(60mm, 6mm, 40mm) - cylinder(4.5mm, 10mm).move(20mm, 0, 0)).fillet(1
 - `--step part.step` writes cylinders, cones, spheres and tori as true curved CAD surfaces when
   the part is exactly that shape; other parts are exact flat-faceted solids.
 
+## Moving parts: .hinge(), .slide(), .spin()
+
+Doors, lids, drawers and wheels move in the finished model. Build the part closed, in its place,
+and add one method at the end of the chain:
+
+```
+oak   = wood(#b98a58)
+body  = (box(0.8, 1.0, 0.4) - box(0.76, 0.96, 0.4).move(0, 0, 0.02)).ground().mat(oak)
+knob  = sphere(0.015).move(-0.03, 0.5, 0.235).mat(chrome())
+door  = (box(0.396, 1.0, 0.02).move(-0.2, 0.5, 0.21).mat(oak) + knob).hinge([left, front], to: -110)
+doors = door.mirror(x)
+export body, doors
+```
+
+- `.hinge(place, to: degrees)`: turns around a line. The place is a side of the shape (`left`,
+  `right`, `top`, `bottom`, `front`, `back`: the middle of that side), two sides that meet
+  (`[left, front]`, `[back, top]`: that edge) or a point `[x, y, z]`. Knobs, handles and other small
+  pieces do not shift the sides. The line runs along `axis: y`
+  (doors) unless you say `x` or `z` (lids, flaps). Plus degrees turn counter-clockwise seen from
+  the + end of the axis: a front door hinged `left` opens with `to: -110`, hinged `right` with
+  `to: 110`; a lid hinged at the back with `axis: x, to: -100`; a tailgate hinged `[bottom, front]`
+  falls open with `axis: x, to: 90`. `from: -30, to: 30` swings both ways (0 = as built).
+- `.slide(x, y, z)`: moves that far: `drawer.slide(0, 0, 0.35)`.
+- `.spin(axis)`: keeps turning around its center (or `at: [x, y, z]`): `wheel.spin(x)`.
+  `turns: -1` turns the other way, `time: 4` is slower.
+- **Parent and child:** what is inside the shape moves with it, moving parts too. In
+  `drawer = (tray + flap.hinge(back, axis: x, to: -90)).slide(0, 0, 0.3)` the flap rides on the drawer.
+- **Later moves** carry the hinge along: `door.mirror(x)` gives a second door that opens its own
+  way, `wheel.move(...)`, `.array(...)` and `for` loops give wheels that each spin in place. Use
+  `.mirror(x)` for the other side of a car: `.rotate(0, 180, 0)` also turns the spin around.
+- **Shape first, move last:** cuts, `blend`, `union`, `.fillet`, `.bend` and the like make one new
+  surface, so they are an error on a shape that already moves. Cut, then hinge.
+- **Clips:** everything with the same clip name moves together: `open` for hinges and slides,
+  `spin` for spins, or your own: `.slide(0, 0, 0.3, clip: top_drawer)`. `time: 2` is its length in
+  seconds (default 1). A clip runs from built (closed) to the end; play it backwards to close.
+- **Look at it:** `--preview open.png --pose open` draws the end of the clip, `--pose open:0.5` the
+  middle, `--pose open,spin:0.1` two clips (also for `meshora check`; MCP, Python and npm: `pose`).
+- **Self-check:** says when a moving part ends up inside another part, at the end or on the way,
+  and what would be free (`the other way is free: to: 110`, `it is free up to 62 degrees`). Overlaps
+  that are there as built (a hinge pin, a runner) are fine.
+- **In the .glb:** each moving part is a node at its pivot, named like the variable, with its
+  meshes as children and `extras` (`joint`, `axis`, `from`, `to` or `travel`, `clip`); each clip is a
+  glTF animation. In a game play the clip, or turn the node yourself to open it part of the way:
+  Godot `$AnimationPlayer.play("open")` or `door.rotation.y`; three.js
+  `mixer.clipAction(THREE.AnimationClip.findByName(gltf.animations, 'open'))`. Godot plays a clip
+  once; name it `clip: "spin-loop"` to make its importer loop it. Its importer also adds the other
+  moving nodes to every clip, at rest, so playing one clip closes what another opened: to leave
+  one drawer open while another moves, set the nodes yourself (`extras` has the limits).
+- `--web`, `--phone`, `--merge` and `--lod` keep every moving part as its own mesh and all clips;
+  only the still parts are joined. Each moving part costs at least one draw call.
+- Bodies that bend (people, animals, cloth: skeletons and skinning) are not supported.
+
+Examples: `meshora library cabinet` (doors), `drawer_desk` (drawers, a flap), `pickup_truck` (wheels,
+doors, tailgate).
+
 ## Self-check
 
 Every build prints a check after the report: parts that float (with the move that makes them touch
 the nearest part), parts in exactly the same place (usually `.mirror(x)` of a part centered at
 x = 0), parts hidden inside another part, a model below or above the floor, inside-out faces, and
-parts that are not closed solids. `meshora check chair.meshora` also writes `chair.check.png` with
+parts that are not closed solids. Moving parts are also tried in motion. `meshora check chair.meshora` also writes `chair.check.png` with
 front, side, top and iso views (MCP: the `meshora_check` tool returns that image), so you can look
 at the model from all sides and fix it without another try.
 

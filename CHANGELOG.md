@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Moving parts:** `.hinge(left, to: -110)` for doors and lids, `.slide(0, 0, 0.35)` for drawers,
+  `.spin(x)` for wheels and fans. The hinge travels with later moves and mirrors; a moving part
+  inside another one is its child. The .glb gets a node at each pivot (with its limits in `extras`)
+  and named glTF animations (`open`, `spin` or `clip: name`).
+- `--web`, `--phone`, `--merge` and `--lod` keep moving parts as meshes of their own, clips included.
+  Faces hidden only by a closed door or drawer are no longer removed, and a closed door leaves no
+  baked shadow behind it.
+- Self-check plays every clip and says when a part ends up inside another one, with what is free.
+- `--pose open:0.5` (build, check, render; `pose` in MCP, Python and npm) draws a pose in the preview.
+- New examples: `cabinet` (fridge with doors), `drawer_desk`, `pickup_truck` (62 ready models).
+- Rust API: new fields `BuildOpts.pose`, `Scene.joints` and `Mesh.joints`; code that lists every field
+  of these structs has to add them (`..Default::default()` keeps working).
+- Scripts without moving parts give the same files as 0.10.0, byte for byte.
+- Tests: `llms_files_are_current` passes on Windows checkouts with CRLF line ends.
+
 ## 0.10.0 (2026-12-22)
 
 - **Phone profile:** `--phone` writes near, mid and far copies from one build. Parts are joined,

@@ -6,7 +6,7 @@ WebAssembly build: no Rust, no GPU, works in Node.js 18+.
 
 ```
 npx meshora build table.meshora -o table.glb --preview table.png
-npx meshora library car_sedan -o car.meshora          # 59 ready models to use or change
+npx meshora library car_sedan -o car.meshora          # 62 ready models to use or change
 npx meshora build car.meshora -o car.glb --phone --web # near, mid and far copies
 npx meshora mcp            # MCP server for Claude and other agents
 ```

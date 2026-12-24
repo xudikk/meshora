@@ -54,6 +54,9 @@ and error messages that point to the line and suggest the fix (`unknown method '
   parts in the same place, parts hidden inside others, a model below the floor and parts that are
   not closed solids. `meshora check` adds front, side, top and iso views in one image, so an agent
   sees and fixes mistakes without another try.
+- **Moving parts:** `door.hinge(left, to: -110)`, `drawer.slide(0, 0, 0.35)`, `wheel.spin(x)`: pivot nodes
+  and named glTF animations (`open`, `spin`) in the .glb, kept by `--web`, `--phone` and `--merge`.
+  The self-check says when a door or drawer hits something; `--pose open:0.5` shows it in the preview.
 - **Text and details:** `text("SALE $99")` builds solid letters or flat decals from a built-in font
   (Latin with Uzbek o' g', Cyrillic, $ € № ©); `stitches(path)` lays thread along seams.
 - **Placement:** move, rotate, scale, mirror, flip, linear `array`, `radial` copies, ground, center.
@@ -105,7 +108,7 @@ and error messages that point to the line and suggest the fix (`unknown method '
 | Bookshelf with books | 521 KB, 5,063 | 389 KB, 88 | 275 KB, 10 | 82 KB, 7 | 12 KB, 1 |
 | Apartment block | 436 KB, 9,822 | 320 KB, 410 | 353 KB, 15 | 107 KB, 8 | 25 KB, 1 |
 
-Phone columns: `--phone --web --ktx2`, file size and draw calls. All 59 ready models together:
+Phone columns: `--phone --web --ktx2`, file size and draw calls. The 59 ready models of 0.10.0 together:
 11.6 MB and 3,890 draw calls with `--web`; 1.1 MB for the far copies.
 
 ### Meshora, Sculta and Blender: speed, memory, size
@@ -225,7 +228,7 @@ Without installing anything: `"command": "npx", "args": ["-y", "meshora", "mcp"]
 
 ## Examples
 
-59 ready scripts come with Meshora, without brands, free to use and change like the engine:
+62 ready scripts come with Meshora, without brands, free to use and change like the engine:
 street (cars, buildings, plane tree, bench, lamp, bin), furniture (chair, sofas, desks, tables, bed),
 electronics (gaming PC, monitors, keyboard), shop fittings (cooler, shelves, doors, lights) and props.
 

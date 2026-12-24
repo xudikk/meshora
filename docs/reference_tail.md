@@ -124,7 +124,8 @@ The report prints each file's triangles, KB, draw calls and the distance to swit
 the shape changes by less than about one pixel on a 1080-pixel-high screen. Lean models keep at
 least 2,000 (mid) and 600 (far) triangles when they have them. Without `--web` the files are plain
 glTF for Godot, Blender and any viewer; `--phone --web` makes them smaller for three.js. Parts are
-joined, so names inside the model are gone: use the normal build when you need to move a part.
+joined, so names inside the model are gone, except for parts made to move with `.hinge`, `.slide`
+or `.spin`: those stay separate, with their clips, in all three files.
 
 ```js
 const lod = new THREE.LOD(), names = ['chair.glb', 'chair.mid.glb', 'chair.far.glb'], from = [0, 5.1, 15.3];
@@ -163,7 +164,7 @@ const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 textures) and `model.lod2.glb` (a quarter, quarter-size textures) next to the model. Use them
 with `THREE.LOD`, or load lod2 first to show something at once.
 
-`set merge = on` (or `--merge`) joins all parts into one mesh, so a copy costs one draw call per
+`set merge = on` (or `--merge`) joins all parts (moving ones stay apart) into one mesh, so a copy costs one draw call per
 material instead of one per part and material. For many copies of a model, load it once and
 reuse it: `gltf.scene.clone()` shares geometry, materials and textures; an `InstancedMesh` per
 mesh draws all copies at once:
