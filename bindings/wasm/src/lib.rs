@@ -115,13 +115,14 @@ pub fn add_photo(name: &str, size: f64, color: &[u8], normal: &[u8], rough: Opti
 /// Build a Meshora script. `view` is iso, front, side, back, top or grid.
 #[wasm_bindgen]
 pub fn build(script: &str, preview: bool, view: Option<String>) -> Output {
-    build_with(script, preview, view, None, None, None)
+    build_with(script, preview, view, None, None, None, None)
 }
 
 /// `build` with the options that make a model lighter: `profile` is full, web, phone or
 /// phone-web, `ktx2` keeps textures compressed in graphics memory, `lods` is 0 to 3.
+/// `pose` shows moving parts in that pose in the preview (`open`, `open:0.5`).
 #[wasm_bindgen]
-pub fn build_with(script: &str, preview: bool, view: Option<String>, profile: Option<String>, ktx2: Option<bool>, lods: Option<usize>) -> Output {
+pub fn build_with(script: &str, preview: bool, view: Option<String>, profile: Option<String>, ktx2: Option<bool>, lods: Option<usize>, pose: Option<String>) -> Output {
     let v = view.unwrap_or_else(|| "iso".into());
     let r = meshora::build(
         script,
@@ -137,6 +138,7 @@ pub fn build_with(script: &str, preview: bool, view: Option<String>, profile: Op
             web: profile.as_deref().map(|p| p == "web" || p == "phone-web"),
             phone: profile.as_deref().map(|p| p.starts_with("phone")),
             ktx2,
+            pose,
             ..meshora::BuildOpts::default()
         },
     );

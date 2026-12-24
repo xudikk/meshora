@@ -14,7 +14,7 @@ export interface BuildResult {
   /** STEP (AP214) CAD file, one solid per part, when `step` was asked for */
   step?: string;
 }
-export function build(script: string, opts?: { preview?: boolean; view?: "iso" | "front" | "side" | "back" | "top" | "grid"; textures?: boolean; profile?: "full" | "web" | "phone" | "phone-web"; ktx2?: boolean; lods?: number; svg?: boolean; step?: boolean }): BuildResult;
+export function build(script: string, opts?: { preview?: boolean; view?: "iso" | "front" | "side" | "back" | "top" | "grid"; textures?: boolean; profile?: "full" | "web" | "phone" | "phone-web"; ktx2?: boolean; lods?: number; pose?: string; svg?: boolean; step?: boolean }): BuildResult;
 export function reference(): string;
 export function cheatsheet(): string;
 /** Ready models: without a name the list, with a name that script (null when there is none). */

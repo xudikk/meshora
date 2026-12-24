@@ -29,13 +29,14 @@ class Result:
 
 
 def build(script: str, preview: bool = False, view: str = "iso", profile: _Optional[str] = None,
-          ktx2: _Optional[bool] = None, lods: _Optional[int] = None) -> Result:
+          ktx2: _Optional[bool] = None, lods: _Optional[int] = None, pose: _Optional[str] = None) -> Result:
     """Build a script. `preview=True` also renders a PNG (view: iso, front, side, back, top, grid).
 
     profile: full (default), web (three.js), phone (near, mid and far copies, few draw calls)
     or phone-web. ktx2: textures that stay compressed in graphics memory. lods: 0 to 3 copies.
+    pose: show moving parts in this pose in the preview, e.g. "open" or "open:0.5,spin:0.1".
     """
-    d = _meshora.build(script, preview, view, profile, ktx2, lods)
+    d = _meshora.build(script, preview, view, profile, ktx2, lods, pose)
     info = _json.loads(d["info"])
     copies = {i["name"]: b for i, b in zip(info.get("lods", []), d["lods"])}
     return Result(d["ok"], d["report"], info, d["glb"], d["png"], copies)

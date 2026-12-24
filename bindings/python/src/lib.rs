@@ -4,9 +4,9 @@ use pyo3::types::{PyBytes, PyDict};
 
 /// Build a Meshora script. Returns a dict: ok, report, info (JSON text), glb (bytes), png (bytes or None), lods (list of bytes).
 #[pyfunction]
-#[pyo3(signature = (script, preview=false, view="iso", profile=None, ktx2=None, lods=None))]
+#[pyo3(signature = (script, preview=false, view="iso", profile=None, ktx2=None, lods=None, pose=None))]
 #[allow(clippy::too_many_arguments)]
-fn build<'py>(py: Python<'py>, script: &str, preview: bool, view: &str, profile: Option<String>, ktx2: Option<bool>, lods: Option<usize>) -> PyResult<Bound<'py, PyDict>> {
+fn build<'py>(py: Python<'py>, script: &str, preview: bool, view: &str, profile: Option<String>, ktx2: Option<bool>, lods: Option<usize>, pose: Option<String>) -> PyResult<Bound<'py, PyDict>> {
     let script = script.to_string();
     let v = view.to_string();
     let r = py.allow_threads(move || {
@@ -21,6 +21,7 @@ fn build<'py>(py: Python<'py>, script: &str, preview: bool, view: &str, profile:
                 phone: profile.as_deref().map(|p| p.starts_with("phone")),
                 ktx2,
                 lods,
+                pose,
                 ..meshora::BuildOpts::default()
             },
         )

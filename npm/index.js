@@ -1,5 +1,5 @@
 'use strict';
-// Meshora for Node.js: build(script, {preview, view, profile, ktx2, lods}) -> {ok, report, info, glb, lods, png}
+// Meshora for Node.js: build(script, {preview, view, profile, ktx2, lods, pose}) -> {ok, report, info, glb, lods, png}
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -137,7 +137,7 @@ async function downloadTextures(dir = path.join(os.homedir(), '.meshora', 'textu
 
 function build(script, opts = {}) {
   if (opts.textures !== false) autoload();
-  const o = wasm.build_with(String(script), !!opts.preview, opts.view || null, opts.profile || null, opts.ktx2 == null ? null : !!opts.ktx2, opts.lods == null ? null : Number(opts.lods));
+  const o = wasm.build_with(String(script), !!opts.preview, opts.view || null, opts.profile || null, opts.ktx2 == null ? null : !!opts.ktx2, opts.lods == null ? null : Number(opts.lods), opts.pose || null);
   const out = {
     ok: o.ok,
     report: o.report,

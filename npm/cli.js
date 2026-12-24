@@ -9,7 +9,7 @@ const path = require('path');
 const { build, reference, cheatsheet, downloadTextures, textureDirs, library } = require('./index.js');
 
 function usage() {
-  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--svg out.svg] [--step out.step] [--stl out.stl] [--3mf out.3mf] [--web] [--phone] [--ktx2] [--lod N] [--json]\n    --phone: near, mid and far copies in one go (out.glb, out.mid.glb, out.far.glb); --ktx2: textures stay compressed in graphics memory\n  meshora library [name] [-o file.meshora]   ready models: list, or the script of one\n  meshora docs [--short]\n  meshora textures [download]   photo texture library (CC0 scans)\n  meshora mcp');
+  console.error('usage:\n  meshora build <script.meshora | -> [-o out.glb] [--preview out.png] [--view iso|front|side|back|top|grid] [--svg out.svg] [--step out.step] [--stl out.stl] [--3mf out.3mf] [--web] [--phone] [--ktx2] [--lod N] [--pose open:0.5] [--json]\n    --phone: near, mid and far copies in one go (out.glb, out.mid.glb, out.far.glb); --ktx2: textures stay compressed in graphics memory; --pose: show moving parts in this pose in the preview\n  meshora library [name] [-o file.meshora]   ready models: list, or the script of one\n  meshora docs [--short]\n  meshora textures [download]   photo texture library (CC0 scans)\n  meshora mcp');
   process.exit(2);
 }
 
@@ -36,6 +36,7 @@ function mcp() {
         view: { type: 'string', enum: ['iso', 'front', 'side', 'back', 'top', 'grid'], description: 'camera, default iso' },
         image: { type: 'boolean', description: 'return the PNG preview, default true' },
         profile: { type: 'string', enum: ['full', 'web', 'phone', 'phone-web'], description: 'web: smaller file for three.js (needs MeshoptDecoder); phone: also saves name.mid.glb and name.far.glb, few draw calls (phone-web: the same for three.js); full: any viewer (default)' },
+        pose: { type: 'string', description: 'show moving parts (.hinge, .slide, .spin) in this pose in the image: clip name and 0 to 1, e.g. open or open:0.5,spin:0.1; the .glb keeps the closed pose and its clips' },
         ktx2: { type: 'boolean', description: 'KTX2 textures: 3 to 8 times less graphics memory (three.js needs KTX2Loader)' },
         lods: { type: 'integer', minimum: 0, maximum: 3, description: 'also save this many lower-detail copies' },
       }, required: ['script'] },
@@ -49,7 +50,7 @@ function mcp() {
     if (name === 'meshora_docs') return text(reference(), false);
     if (name === 'meshora_library') { const s = library(a.name); return s ? text(s, false) : text(`no ready model '${a.name}'; call without a name for the list`, true); }
     if (name !== 'meshora') return text('unknown tool ' + name, true);
-    const r = build(a.script || '', { preview: a.image !== false, view: a.view || 'iso', profile: a.profile, ktx2: a.ktx2, lods: a.lods });
+    const r = build(a.script || '', { preview: a.image !== false, view: a.view || 'iso', profile: a.profile, ktx2: a.ktx2, lods: a.lods, pose: a.pose });
     if (!r.ok) return text(r.report, true);
     let report = r.report;
     if (a.save) {
@@ -104,7 +105,7 @@ else if (cmd === 'library') {
 }
 else if (cmd === 'docs') console.log(args.includes('--short') ? cheatsheet() : reference());
 else if (cmd === 'build' || cmd === 'check') {
-  let input, out, preview, svg, step, stl, tmf, view = 'iso', json = false, web = false, phone = false, ktx2, lods;
+  let input, out, preview, svg, step, stl, tmf, view = 'iso', json = false, web = false, phone = false, ktx2, lods, pose;
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
     if (a === '-o' || a === '--out') out = args[++i];
@@ -119,12 +120,13 @@ else if (cmd === 'build' || cmd === 'check') {
     else if (a === '--web') web = true;
     else if (a === '--phone') phone = true;
     else if (a === '--ktx2') ktx2 = true;
+    else if (a === '--pose') pose = args[++i];
     else if (a === '--lod') lods = Number(args[++i]);
     else if (a === '-' || !a.startsWith('-')) input = a;
     else usage();
   }
   if (!input) usage();
-  const r = build(readScript(input), { preview: !!preview, view, svg: !!svg, step: !!step, stl: !!stl, '3mf': !!tmf, ktx2, lods, profile: phone ? (web ? 'phone-web' : 'phone') : web ? 'web' : undefined });
+  const r = build(readScript(input), { preview: !!preview, view, svg: !!svg, step: !!step, stl: !!stl, '3mf': !!tmf, ktx2, lods, pose, profile: phone ? (web ? 'phone-web' : 'phone') : web ? 'web' : undefined });
   if (!r.ok) { console.log(json ? JSON.stringify(r.info) : r.report.trimEnd()); process.exit(1); }
   let copies = [];
   if (cmd === 'build') {
