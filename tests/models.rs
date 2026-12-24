@@ -159,10 +159,12 @@ fn buried_faces_are_removed() {
 #[test]
 fn llms_files_are_current() {
     let root = env!("CARGO_MANIFEST_DIR");
-    let short = std::fs::read_to_string(format!("{root}/llms.txt")).unwrap();
-    assert!(short.starts_with(meshora::docs::cheatsheet()), "llms.txt is out of date: rebuild it from docs/cheatsheet.md");
-    let full = std::fs::read_to_string(format!("{root}/llms-full.txt")).unwrap();
-    assert_eq!(full.trim_end(), meshora::docs::reference().trim_end(), "llms-full.txt is out of date: run `meshora docs > llms-full.txt`");
+    // a Windows checkout may have CRLF line ends
+    let lf = |s: &str| s.replace("\r\n", "\n");
+    let short = lf(&std::fs::read_to_string(format!("{root}/llms.txt")).unwrap());
+    assert!(short.starts_with(&lf(meshora::docs::cheatsheet())), "llms.txt is out of date: rebuild it from docs/cheatsheet.md");
+    let full = lf(&std::fs::read_to_string(format!("{root}/llms-full.txt")).unwrap());
+    assert_eq!(full.trim_end(), lf(&meshora::docs::reference()).trim_end(), "llms-full.txt is out of date: run `meshora docs > llms-full.txt`");
 }
 
 fn glb_json(glb: &[u8]) -> serde_json::Value {
